@@ -142,8 +142,10 @@ frollapply = function(X, N, FUN, ..., by.column=TRUE, fill=NA, align=c("right","
     stopf("'%s' must be TRUE or FALSE, or a character vector", "give.names")
   if (!isTRUEorFALSE(simplify) && !is.function(simplify))
     stopf("'%s' must be TRUE or FALSE or a function", "simplify")
+  verbose = getOption("datatable.verbose")
 
   align = match.arg(align)
+  fun_arg = substitute(FUN)
   FUN = match.fun(FUN)
   verbose = getOption("datatable.verbose")
   if (!length(X))
@@ -472,7 +474,23 @@ frollapply = function(X, N, FUN, ..., by.column=TRUE, fill=NA, align=c("right","
     if (!xvec && length(ans)==1L) {
       ans = ans[[1L]] ## unpack atomic input
     } else if (isTRUE(give.names) || is.character(give.names)) {
-      set.roll.names(ans, give.names, make.roll.names(x.len=nx, n.len=nn, n=orig$N, x.nm=xnam, n.nm=nnam, fun="apply", adaptive=orig$adaptive))
+      # dynamic names based on `FUN` symbol passed, like plot's x, y axes labels
+      fun_anonymous = is.call(fun_arg) && identical(fun_arg[[1L]], as.name("function"))
+      # handle :: and ::: nicely
+      fun_ns = is.call(fun_arg) && (
+        identical(fun_arg[[1L]], as.name("::")) || identical(fun_arg[[1L]], as.name(":::"))
+      )
+      if (fun_anonymous) {
+        fun_name = "apply"
+      } else if (fun_ns) {
+        fun_name = fun_arg[[3L]]
+      } else if (is.name(fun_arg)) {
+        fun_name = as.character(fun_arg)
+      } else {
+        fun_name = "apply"
+      }
+      fun_name = gsub(".", "_", fun_name, fixed = TRUE) # we don't want dots in column names
+      set.roll.names(ans, give.names, make.roll.names(x.len=nx, n.len=nn, n=orig$N, x.nm=xnam, n.nm=nnam, fun=fun_name, adaptive=orig$adaptive))
     }
   }
   ans

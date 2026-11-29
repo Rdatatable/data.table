@@ -14,6 +14,8 @@
 
 4. `is.numeric()` now returns `FALSE` for `IDate` and `ITime`, since these classes don't support arbitrary numeric operations, [#7746](https://github.com/Rdatatable/data.table/issues/7746). Thanks @aitap for the report and fix.
 
+5. `frollapply(give.names=TRUE)` is now smarter in getting function names, it will `substitute(FUN)` and resolve name dynamically where possible. `frollapply(FUN=sum, give.names=TRUE)` produces `rollsum`, not `rollapply`. If you used `give.names=TRUE` then you are likely to be affected. [#7891](https://github.com/Rdatatable/data.table/issues/7891)
+
 ### NEW FEATURES
 
 1. `nafill()`, `setnafill()` extended to work on logical, factor and character vectors (part of [#3992](https://github.com/Rdatatable/data.table/issues/3992)). Includes support for `Date`, `IDate`, `POSIXct` and character vectors. Thanks @jangorecki for the request and @jangorecki, @MichaelChirico and @ben-schwen for the PRs.

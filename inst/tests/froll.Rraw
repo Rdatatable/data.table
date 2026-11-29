@@ -2330,3 +2330,13 @@ test(6015.910, frolladapt(c(NA_integer_,1L,2L), 2L), error="be sorted, have no d
 
 # frollapply can produce output longer than the input when the window-length is also longer than the input #7646
 test(6100.1, frollapply(c(1,2,3,4,5),N=7,FUN=sum), rep(NA, 5L))
+
+# give.names and frollapply, function detection
+test(6101.01, names(frollapply(list(1:3), 2, sum, give.names = FALSE)), NULL)
+test(6101.02, names(frollapply(list(1:3), 2, sum, give.names = TRUE)), "V1_rollsum2")
+test(6101.03, names(frollapply(list(1:3), 2:3, sum, give.names = TRUE)), c("V1_rollsum2","V1_rollsum3"))
+test(6101.04, names(frollapply(list(1:3), 2, stats::median, give.names = TRUE)), "V1_rollmedian2")
+test(6101.05, names(frollapply(list(1:3), 2, stats:::median, give.names = TRUE)), "V1_rollmedian2")
+test(6101.06, names(frollapply(list(1:3), 2, data.table, give.names = TRUE)), "V1_rolldata_table2")
+test(6101.07, names(frollapply(list(1:3), 2, function(x) x+1, give.names = TRUE)), "V1_rollapply2")
+test(6101.08, names(frollapply(list(1:3), 2, list(a=function(x) x+1)$a, give.names = TRUE)), "V1_rollapply2")
