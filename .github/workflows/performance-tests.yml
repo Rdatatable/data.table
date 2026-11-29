@@ -68,6 +68,7 @@ jobs:
           PICRD_API_KEY: ${{ secrets.PICRD_API_KEY }}
           PR_NUMBER: ${{ github.event.number }}
         shell: bash
+        if: github.event.pull_request.head.repo.full_name == github.repository
         run: |
           uploadImage() {
             curl --fail --retry 3 -sS -H "Authorization: Bearer $PICRD_API_KEY" -F "file=@$1" -F "visibility=unlisted" https://picrd.com/api/upload | jq -r '.raw_url // empty' || true
@@ -113,6 +114,4 @@ jobs:
 
           cat comment.md >> "$GITHUB_STEP_SUMMARY"
 
-          if [ "${{ github.event.pull_request.head.repo.full_name }}" = "$GITHUB_REPOSITORY" ]; then
-            gh pr comment "$PR_NUMBER" --edit-last --create-if-none -F comment.md
-          fi
+          gh pr comment "$PR_NUMBER" --edit-last --create-if-none -F comment.md
