@@ -38,7 +38,8 @@ jobs:
 
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          extra-packages: any::covr, any::xml2
+          # TODO(covr > 4.0.0): pkgbuild should not be necessary
+          extra-packages: any::covr, any::xml2, any::pkgbuild
           needs: coverage
 
       - name: Test coverage
