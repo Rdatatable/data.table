@@ -125,7 +125,7 @@ fixselfref = function(x) {
   x
 }
 
-frollapply = function(X, N, FUN, ..., by.column=TRUE, fill=NA, align=c("right","left","center"), adaptive=FALSE, partial=FALSE, give.names=FALSE, simplify=TRUE, x, n) {
+frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, align=c("right","left","center"), adaptive=FALSE, partial=FALSE, give.names=FALSE, simplify=TRUE, x, n) {
   if (!missing(x)) {
     stopf("'x' is deprecated in frollapply, use 'X' instead")
   }
@@ -147,9 +147,11 @@ frollapply = function(X, N, FUN, ..., by.column=TRUE, fill=NA, align=c("right","
   align = match.arg(align)
   fun_arg = substitute(FUN)
   FUN = match.fun(FUN)
-  verbose = getOption("datatable.verbose")
-  if (!length(X))
-    return(vector(mode=typeof(X), length=0L))
+  if (is.null(FUN.VALUE)) {
+    out_type = NULL # to be taken from typeof(x)
+  } else {
+    out_type = typeof(FUN.VALUE)
+  }
   if (isTRUE(give.names))
     orig = list(N=N, adaptive=adaptive)
 
@@ -158,7 +160,7 @@ frollapply = function(X, N, FUN, ..., by.column=TRUE, fill=NA, align=c("right","
     if (is.atomic(X)) {
       xvec = FALSE ## marker about form of input, used to unpack answer to vector
       len = length(X) ## count of observations for deepest loop
-      nx = as.integer(as.logical(len)) ## top level loop for vectorized x
+      nx = 1L ## non vectorized has one
       X = list(X)
       xnam = character() ## used for give.names
     } else if (is.list(X) && all_atomic(X)) {
@@ -173,7 +175,7 @@ frollapply = function(X, N, FUN, ..., by.column=TRUE, fill=NA, align=c("right","
     if (is.data.frame(X)) {
       xvec = FALSE
       len = nrow(X)
-      nx = as.integer(as.logical(len))
+      nx = 1L
       X = list(X)
       xnam = character()
     } else if (is.list(X)) {
@@ -183,7 +185,7 @@ frollapply = function(X, N, FUN, ..., by.column=TRUE, fill=NA, align=c("right","
         list.df = TRUE
         xvec = FALSE
         len = if (length(X)) length(X[[1L]]) else 0L
-        nx = as.integer(as.logical(len))
+        nx = 1L
         X = list(X)
         xnam = character()
       } else if (all_data.frame(X)) {
@@ -336,11 +338,12 @@ frollapply = function(X, N, FUN, ..., by.column=TRUE, fill=NA, align=c("right","
   ## vectorized x
 
   for (i in seq_len(nx)) {
+    #catf("i: %d\n", i)
     thisx = X[[i]]
     thislen = len[i]
     if (thislen) {
       if (!use.fork0) {
-        use.fork = use.fork0
+        use.fork = FALSE
       } else {
         # throttle
         DTths = getDTthreadsC(thislen, TRUE)
@@ -355,8 +358,12 @@ frollapply = function(X, N, FUN, ..., by.column=TRUE, fill=NA, align=c("right","
     }
     ## vectorized n
     for (j in seq_len(nn)) {
+      #catf("j: %d\n", j)
       if (!thislen) {
-        ans[[(i-1L)*nn+j]] = vector(mode=typeof(thisx), length=0L)
+        ans[[(i-1L)*nn+j]] = vector(
+          # FUN.VALUE support
+          mode= if (is.null(out_type)) typeof(thisx) else out_type,
+          length=0L)
         next
       }
       thisn = N[[j]]
@@ -372,16 +379,27 @@ frollapply = function(X, N, FUN, ..., by.column=TRUE, fill=NA, align=c("right","
         ths = min(DTths, length(ansi))
         ii = split(ansi, sort(rep_len(seq_len(ths), length(ansi)))) ## assign row indexes to threads
         jobs = vector("integer", ths)
+        # TODO shm answer: make it shared memory and write to it from workers
+        #thisans = rep(FUN.VALUE[NA_integer_], length.out = thislen)
         for (th in seq_len(ths)) {
           jobs[th] = parallel::mcparallel({
             #catf("%d\n", 4, "")
             # nocov start ## fork processes seem not to be tracked by codecov, at least when parallel not in suggests
             setDTthreads(1L)       ## disable nested parallelism
-            lapply(ii[[th]],       ## loops over indexes for that thread
-                   FUN = tightFUN, ## handles adaptive and by.column
-                   dest = cpy(w),  ## allocate own window for each thread, if we would not copy here, then copy would be handled later on by fork's copy-on-write
-                   src = thisx,    ## full input
-                   n = thisn)      ## scalar or in adaptive case a vector
+            if (is.null(out_type)) { ## FUN.VALUE missing or NULL
+              lapply(ii[[th]],       ## loops over indexes for that thread
+                     FUN = tightFUN, ## handles adaptive and by.column
+                     dest = cpy(w),  ## allocate own window for each thread, if we would not copy here, then copy would be handled later on by fork's copy-on-write
+                     src = thisx,    ## full input
+                     n = thisn)      ## scalar or in adaptive case a vector
+            } else {
+              # that alone gives 15 pct speed up on 1e6 mean
+              vapply(ii[[th]], FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
+              # TODO shm answer: catch this lapply result and write into pre-allocated thisans writing at thread-specific indexes: ii[[th]]
+              #write_shm_vec(thisans, ii[[th]], res)
+              # return code 0 for success
+              #invisible(0L)
+            }
             # nocov end
           })[["pid"]]
         }
@@ -403,7 +421,7 @@ frollapply = function(X, N, FUN, ..., by.column=TRUE, fill=NA, align=c("right","
               # nocov end
               # Let the interrupt continue without invoking restarts
             }
-          )
+          ) ## FUN.VALUE=double(1) will be: list(num, num), normally as list(list(num), list(num))
           ## check for any errors in FUN, warnings are silently ignored
           fork.err = vapply_1b(fork.res, inherits, "try-error", use.names = FALSE)
           if (any(fork.err)) {
@@ -412,16 +430,29 @@ frollapply = function(X, N, FUN, ..., by.column=TRUE, fill=NA, align=c("right","
               attr(fork.res[fork.err][[1L]], "condition", TRUE)[["message"]] ## print only first error for consistency to single threaded code
             )
           }
+
+          ## unlist parallel::mccollect(jobs)
           thisans = unlist(fork.res, recursive = FALSE, use.names = FALSE)
+          # default: list(num, num, ..., num) x 1025-n+1 times
+          # FUN.VALUE: num
+          # TODO shm do not unlist
+          #if (!is.null(out_type)) {
+          #  stopifnot("exit with non 0 code" = unlist(fork.res, recursive = FALSE) == 0L)
+          #  # TODO
+          # }
           ## fix selfref after serializing data.table from forked process
           thisans = fixselfref(thisans)
         }
       } else { ## windows || getDTthreads()==1L
         h = list2env(list(warning=NULL, error=NULL)) ## pretty printing errors/warnings
         oldDTthreads = setDTthreads(1L) ## for consistency, anyway window size is unlikely to be big enough to benefit any parallelism
-        withCallingHandlers(
+        thisans = withCallingHandlers(
           tryCatch(
-            thisans <- lapply(ansi, FUN = tightFUN, dest = cpy(w), src = thisx, n = thisn),
+            if (is.null(out_type)) {
+              lapply(ansi, FUN = tightFUN, dest = cpy(w), src = thisx, n = thisn)
+            } else {
+              vapply(ansi, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
+            },
             error = function(e) h$err = conditionMessage(e)
           ), warning = function(w) {
             #h$warn = c(h$warn, conditionMessage(w)) ## warnings are suppressed for consistency to parallel processing code
@@ -444,9 +475,24 @@ frollapply = function(X, N, FUN, ..., by.column=TRUE, fill=NA, align=c("right","
       }
       ## fill
       thisansi = (i-1L)*nn+j
-      ans[[thisansi]] = vector("list", thislen)
+      if (is.null(out_type)) {
+        ans[[thisansi]] = vector("list", thislen)
+      } else {
+        # FUN.VALUE provided
+        ans[[thisansi]] = vector(out_type, thislen)
+        simplify = FALSE
+      }
       filli = which(!ansmask)
-      ans[[thisansi]][filli] = rep_len(list(fill), length(filli))
+      if (is.null(out_type)) {
+        # results nested in list
+        ans[[thisansi]][filli] = rep_len(list(fill), length(filli))
+      } else {
+        # FUN.VALUE provided
+        if (verbose)
+          cat("frollapply uses FUN.VALUE to avoid extra unlist\n")
+        # TODO shm handle writing to original thisans
+        ans[[thisansi]][filli] = rep_len(fill, length(filli))
+      }
       if (length(ansi)) {
         if (leftadaptive)
           thisans = rev(thisans)

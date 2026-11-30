@@ -15,6 +15,7 @@
   \item{N}{ Integer, non-negative, non-NA, rolling window size. This is the \emph{total} number of included values in aggregate function. In case of an adaptive rolling function window size has to be provided as a vector for each individual value of \code{X}. It supports vectorized input, then it needs to be a vector, or in case of an adaptive rolling a \code{list} of vectors. }
   \item{FUN}{ The function to be applied on subsets of \code{X}. }
   \item{\dots}{ Extra arguments passed to \code{FUN}. Note that argument names passed to \dots should not overlap with arguments of \code{frollapply}. }
+  \item{FUN.VALUE}{ Template object used for result type. Experimental, only `double(1)` supported as of now. Example value `double(1)` or `1.5`. Using it disables \code{simplify} argument. }
   \item{by.column}{ Logical. When \code{TRUE} (default) then \code{X} of types list/data.frame/data.table is treated as vectorized input rather an object to apply rolling window on. Setting to \code{FALSE} allows rolling window to be applied on multiple variables, using data.frame, data.table or a list, as a whole. For details see \emph{\code{by.column} argument} section below. }
   \item{fill}{ An object; value to pad by for an incomplete window iteration. Defaults to \code{NA}. When \code{partial=TRUE} this argument is ignored. }
   \item{align}{ Character, specifying the "alignment" of the rolling window, defaulting to \code{"right"}. For details see \code{\link{froll}}. }
@@ -251,6 +252,10 @@ frollapply(x, n, sum)
 x = list(data1 = 1:10, data2 = 10:1)
 n = c(small = 3, big = 4)
 frollapply(x, n, sum, give.names=TRUE)
+
+## FUN.VALUE can speed up and force a type
+class(frollapply(1:3, 2, sum))
+class(frollapply(1:3, 2, sum, FUN.VALUE = double(1L)))
 
 ## by.column=FALSE
 x = as.data.table(iris)
