@@ -42,12 +42,8 @@ jobs:
 
       - name: Test coverage
         run: |
-          options(
-            # frollapply() uses parallel::mcparallel() without listing parallel in DESCRIPTION
-            covr.fix_parallel_mcexit = TRUE,
-            # Flag partially-executed single-line C branches as uncovered
-            covr.gcov_partial = "uncovered"
-          )
+          # Flag partially-executed single-line C branches as uncovered
+          options(covr.gcov_partial = "uncovered")
           cov <- covr::package_coverage(
             quiet = FALSE,
             install_path = file.path(normalizePath(Sys.getenv("RUNNER_TEMP"), winslash = "/"), "package")
