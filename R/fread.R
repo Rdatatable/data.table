@@ -55,7 +55,11 @@ yaml=FALSE, tmpdir=tempdir(), tz="UTC")
     else stopifnot( nchar(sep)==1L )  # otherwise an actual character to use as sep
   }
   stopifnot( is.character(dec), length(dec)==1L)
-  if (dec == "auto") dec = "" else stopifnot(nchar(dec) == 1L)
+  if (identical(dec, "auto")) {
+    dec = ""
+  } else if (!is.character(dec) || length(dec) != 1L || is.na(dec) || nchar(dec) != 1L) {
+    stopf('dec= must be a single non-NA character or "auto".')
+  }
   # handle encoding, #563
   if (length(encoding) != 1L || !encoding %chin% c("unknown", "UTF-8", "Latin-1")) {
     stopf("Argument 'encoding' must be 'unknown', 'UTF-8' or 'Latin-1'.")
@@ -365,6 +369,21 @@ yaml=FALSE, tmpdir=tempdir(), tz="UTC")
     setalloccol(ans)
   } else {
     setattr(ans, "class", "data.frame")
+  }
+  # detect zsv headers
+  zsv = isTRUE(base::endsWith(names(ans)[1L], "~zsv"))
+  if (zsv) {
+    truecolnames = function(x) {
+      pos = regexpr("~", x, fixed = TRUE)
+      i = pos > 0L
+      if (!sum(i)) internal_error("truecolnames should be called only when ~zsv marker was detected in first column name") # nocov
+      ans = x
+      ans[i] = substr(x[i], 1L, pos[i] - 1L)
+      ans
+    }
+    if (verbose)
+      catf('Detected zsv header format: trim zsv to csv\n')
+    setnames(ans, truecolnames(names(ans)))
   }
   # #1027, make.unique -> make.names as spotted by @DavidArenberg
   if (check.names) {
