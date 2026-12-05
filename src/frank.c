@@ -59,7 +59,8 @@ SEXP dt_na(SEXP x, SEXP cols)
       break;
     case CPLXSXP: {
       // taken from https://github.com/wch/r-source/blob/d75f39d532819ccc8251f93b8ab10d5b83aac89a/src/main/coerce.c
-      for (int j=0; j<n; ++j) ians[j] |= (ISNAN(COMPLEX(v)[j].r) || ISNAN(COMPLEX(v)[j].i));
+      const Rcomplex *cv = COMPLEX_RO(v);
+      for (int j=0; j<n; ++j) ians[j] |= (ISNAN(cv[j].r) || ISNAN(cv[j].i));
     }
       break;
     case VECSXP: {
@@ -190,15 +191,16 @@ SEXP anyNA(SEXP x, SEXP cols) {
   int n=0;
   if (!isNewList(x)) internal_error(__func__, "Argument '%s' to %s is type '%s' not '%s'", "x", "CanyNA", type2char(TYPEOF(x)), "list"); // #nocov
   if (!isInteger(cols)) internal_error(__func__, "Argument '%s' to %s is type '%s' not '%s'", "cols", "CanyNA", type2char(TYPEOF(cols)), "integer"); // # nocov
+  const int *icols = INTEGER_RO(cols);
   for (int i=0; i<LENGTH(cols); ++i) {
-    const int elem = INTEGER(cols)[i];
+    const int elem = icols[i];
     if (elem<1 || elem>LENGTH(x))
       error(_("Item %d of 'cols' is %d which is outside 1-based range [1,ncol(x)=%d]"), i+1, elem, LENGTH(x));
     if (!n) n = length(VECTOR_ELT(x, elem-1));
   }
   int j=0; // did we get to the end of the column without finding any NA in it?
   for (int i=0; i<LENGTH(cols); ++i) {
-    SEXP v = VECTOR_ELT(x, INTEGER(cols)[i]-1);
+    SEXP v = VECTOR_ELT(x, icols[i]-1);
     if (!length(v) || isNewList(v) || isList(v)) continue; // like stats:::na.omit.data.frame, skip list/pairlist columns
     if (n != length(v))
       error(_("Column %d of input list x is length %d, inconsistent with first column of that item which is length %d."), i+1,length(v),n);
