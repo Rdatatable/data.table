@@ -98,6 +98,8 @@
 
 22. `fread()` parses quoted numbers with leading or trailing whitespace as numeric rather than character, matching `read.table()` behavior, [#7946](https://github.com/Rdatatable/data.table/issues/7946). Thanks @CCIAABZ for the report and @loganb7869, @lds295, @DiamondCat106 for the PR.
 
+23. `as.IDate()` now correctly handles fractional `Date` and numeric inputs by rounding down instead of truncating toward zero, [#7952](https://github.com/Rdatatable/data.table/issues/7952). Thanks to @TimTaylor for reporting, @ben-schwen for suggesting the approach, and @simplymayank for implementing the fix.
+
 ### Notes
 
 1. {data.table} now depends on R 3.5.0 (2018).
