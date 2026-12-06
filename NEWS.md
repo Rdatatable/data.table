@@ -100,6 +100,8 @@
 
 23. `as.IDate()` now correctly handles fractional `Date` and numeric inputs by rounding down instead of truncating toward zero, [#7952](https://github.com/Rdatatable/data.table/issues/7952). Thanks to @TimTaylor for reporting, @ben-schwen for suggesting the approach, and @simplymayank for implementing the fix.
 
+24. By-group operations on keyed tables containing non-UTF-8 strings no longer produce spurious groups, [#7969](https://github.com/Rdatatable/data.table/issues/7969). Non-equi joins and `rleid` now also handle non-UTF-8 and mixed encodings more robustly. Thanks to @raubreywhite for the report and @aitap for the fix.
+
 ### Notes
 
 1. {data.table} now depends on R 3.5.0 (2018).
