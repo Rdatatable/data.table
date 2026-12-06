@@ -66,7 +66,7 @@ for (rd_file in rd_files) {
     text = html_text[begin.rcode[i]:end.rcode[i]]
     text[1] = sub(Rhtml.begin, '```{r}\n#| \\1', text[1])
     text[length(text)] = '```'
-    html_text[begin.rcode[i]] = litedown::fuse(text = text, envir = env)
+    html_text[begin.rcode[i]] = xfun::in_dir(tempdir(), litedown::fuse(text = text, envir = env))
     html_text[(begin.rcode[i]+1):end.rcode[i]] = ""
   }
 
