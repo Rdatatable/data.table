@@ -22072,3 +22072,11 @@ local({
 s1 = "f\u{f8}\u{f8}b\u{e4}r"
 s2 = iconv(s1, from="UTF-8", to="latin1")
 test(2392.3, rleidv(c(s1, s2)), c(1L, 1L))
+# nestedid() did not protect ENC2UTF8() result, #7969
+x = data.table::data.table(i = 1:100, s = rep(s2, times = 100))
+local({
+  on.exit(gctorture(FALSE))
+  gctorture2(5, 1)
+  test(2392.4, nrow(x[x, on = .(i >= i, s == s)]), 5500L)
+})
+rm(s1, s2, x)
