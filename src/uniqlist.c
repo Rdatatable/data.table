@@ -67,12 +67,24 @@ SEXP uniqlist(SEXP l, SEXP order)
     } break;
     case STRSXP : {
       const SEXP *vd=STRING_PTR_RO(v);
-      SEXP prev, elem;
+      SEXP prev, elem, u8prev = R_NilValue, u8elem = R_NilValue;
+      PROTECT_INDEX pprev, pelem;
+      PROTECT_WITH_INDEX(u8prev, &pprev);
+      PROTECT_WITH_INDEX(u8elem, &pelem);
       if (via_order) {
-        COMPARE1_VIA_ORDER && ENC2UTF8(elem)!=ENC2UTF8(prev) COMPARE2   // but most of the time they are equal, so ENC2UTF8 doesn't need to be called
+        COMPARE1_VIA_ORDER && (
+          REPROTECT(u8elem=ENC2UTF8(elem), pelem),
+          REPROTECT(u8prev=ENC2UTF8(prev), pprev),
+          u8elem!=u8prev
+        ) COMPARE2   // but most of the time they are equal, so ENC2UTF8 doesn't need to be called
       } else {
-        COMPARE1           && ENC2UTF8(elem)!=ENC2UTF8(prev) COMPARE2
+        COMPARE1           && (
+          REPROTECT(u8elem=ENC2UTF8(elem), pelem),
+          REPROTECT(u8prev=ENC2UTF8(prev), pprev),
+          u8elem!=u8prev
+        ) COMPARE2
       }
+      UNPROTECT(2);
     } break;
     case REALSXP : {
       // grouping by integer64 makes sense (ids). grouping by float supported but a good use-case for that is harder to imagine
