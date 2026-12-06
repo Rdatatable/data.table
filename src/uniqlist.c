@@ -212,12 +212,12 @@ SEXP rleid(SEXP l, SEXP cols) {
         case INTSXP : case LGLSXP :
           same = INTEGER(jcol)[i]==INTEGER(jcol)[i-1];
           break;
-        case STRSXP :
-          same = STRING_ELT(jcol,i)==STRING_ELT(jcol,i-1);
-          // TODO: do we want to check encodings here now that forder seems to?
-          // Old comment : forder checks no non-ascii unknown, and either UTF-8 or Latin1 but not both.
-          //               So == pointers is ok given that check
-          break;
+        case STRSXP : {
+          SEXP jcolcur=STRING_ELT(jcol,i), jcolprev=STRING_ELT(jcol,i-1);
+          int nprot = 0;
+          same = jcolcur==jcolprev || (nprot=2, PROTECT(ENC2UTF8(jcolcur))==PROTECT(ENC2UTF8(jcolprev)));
+          UNPROTECT(nprot);
+        } break;
         case REALSXP : {
           long long *ll = (long long *)REAL(jcol);
           same = ll[i]==ll[i-1];
@@ -246,10 +246,19 @@ SEXP rleid(SEXP l, SEXP cols) {
     } break;
     case STRSXP : {
       const SEXP *jd = STRING_PTR_RO(jcol);
+      SEXP u8this=R_NilValue, u8prev=R_NilValue;
+      PROTECT_INDEX ithis, iprev;
+      PROTECT_WITH_INDEX(u8this, &ithis);
+      PROTECT_WITH_INDEX(u8prev, &iprev);
       for (R_xlen_t i=1; i<nrow; i++) {
-        bool same = jd[i]==jd[i-1];
+        bool same = jd[i]==jd[i-1] || (
+          REPROTECT(u8this=ENC2UTF8(jd[i]),   ithis),
+          REPROTECT(u8prev=ENC2UTF8(jd[i-1]), iprev),
+          u8this==u8prev
+        );
         ians[i] = (grp+=!same);
       }
+      UNPROTECT(2);
     } break;
     case REALSXP : {
       const long long *lljcol = (const long long *)REAL_RO(jcol);
