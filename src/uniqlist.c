@@ -124,11 +124,16 @@ SEXP uniqlist(SEXP l, SEXP order)
         switch (TYPEOF(v)) {
         case INTSXP : case LGLSXP :  // NA_INTEGER==NA_LOGICAL checked in init.c
           b=INTEGER(v)[thisi]==INTEGER(v)[previ]; break;
-        case STRSXP :
+        case STRSXP : {
+          int nprot = 0;
           // fix for #469, when key is set, duplicated calls uniqlist, where encoding
           // needs to be taken care of.
-          b=ENC2UTF8(STRING_ELT(v,thisi))==ENC2UTF8(STRING_ELT(v,previ)); break;  // marked non-utf8 encodings are converted to utf8 so as to match properly when inputs are of different encodings.
+          SEXP vthisi=STRING_ELT(v,thisi), vprevi=STRING_ELT(v,previ);
+          b=(vthisi==vprevi) || (nprot=2, PROTECT(ENC2UTF8(vthisi))==PROTECT(ENC2UTF8(vprevi)));  // marked non-utf8 encodings are converted to utf8 so as to match properly when inputs are of different encodings.
           // TODO: surely faster way than this two deep STRING_ELT()
+          UNPROTECT(nprot);
+          break;
+        }
         case REALSXP :
           ulv = (unsigned long long *)REAL(v);
           b = ulv[thisi] == ulv[previ]; // (gives >=2x speedup)
