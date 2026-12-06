@@ -132,8 +132,7 @@ SEXP uniqlist(SEXP l, SEXP order)
           b=(vthisi==vprevi) || (nprot=2, PROTECT(ENC2UTF8(vthisi))==PROTECT(ENC2UTF8(vprevi)));  // marked non-utf8 encodings are converted to utf8 so as to match properly when inputs are of different encodings.
           // TODO: surely faster way than this two deep STRING_ELT()
           UNPROTECT(nprot);
-          break;
-        }
+        } break;
         case REALSXP :
           ulv = (unsigned long long *)REAL(v);
           b = ulv[thisi] == ulv[previ]; // (gives >=2x speedup)
@@ -339,9 +338,12 @@ SEXP nestedid(SEXP l, SEXP cols, SEXP order, SEXP grps, SEXP resetvals, SEXP mul
         case INTSXP: case LGLSXP:
           b = INTEGER(v)[thisi] >= INTEGER(v)[previ];
           break;
-        case STRSXP :
-          b = ENC2UTF8(STRING_ELT(v,thisi)) == ENC2UTF8(STRING_ELT(v,previ));
-          break;
+        case STRSXP : {
+          int nprot = 0;
+          SEXP vthisi = STRING_ELT(v,thisi), vprevi = STRING_ELT(v,previ);
+          b = (vthisi==vprevi) || (nprot=2, PROTECT(ENC2UTF8(vthisi))==PROTECT(ENC2UTF8(vprevi)));
+          UNPROTECT(nprot);
+        } break;
         case REALSXP: {
           double *xd = REAL(v);
           b = i64[j] ? ((int64_t *)xd)[thisi] >= ((int64_t *)xd)[previ] :
