@@ -22067,3 +22067,8 @@ local({
     test(2392.2, uniqlist(l[c(1, 1)]), 1L)
   }
 })
+
+# rleid() ignored marked encodings, #7969
+s1 = "f\u{f8}\u{f8}b\u{e4}r"
+s2 = iconv(s1, from="UTF-8", to="latin1")
+test(2392.3, rleidv(c(s1, s2)), c(1L, 1L))
