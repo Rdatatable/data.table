@@ -67,12 +67,24 @@ SEXP uniqlist(SEXP l, SEXP order)
     } break;
     case STRSXP : {
       const SEXP *vd=STRING_PTR_RO(v);
-      SEXP prev, elem;
+      SEXP prev, elem, u8prev = R_NilValue, u8elem = R_NilValue;
+      PROTECT_INDEX pprev, pelem;
+      PROTECT_WITH_INDEX(u8prev, &pprev);
+      PROTECT_WITH_INDEX(u8elem, &pelem);
       if (via_order) {
-        COMPARE1_VIA_ORDER && ENC2UTF8(elem)!=ENC2UTF8(prev) COMPARE2   // but most of the time they are equal, so ENC2UTF8 doesn't need to be called
+        COMPARE1_VIA_ORDER && (
+          REPROTECT(u8elem=ENC2UTF8(elem), pelem),
+          REPROTECT(u8prev=ENC2UTF8(prev), pprev),
+          u8elem!=u8prev
+        ) COMPARE2   // but most of the time they are equal, so ENC2UTF8 doesn't need to be called
       } else {
-        COMPARE1           && ENC2UTF8(elem)!=ENC2UTF8(prev) COMPARE2
+        COMPARE1           && (
+          REPROTECT(u8elem=ENC2UTF8(elem), pelem),
+          REPROTECT(u8prev=ENC2UTF8(prev), pprev),
+          u8elem!=u8prev
+        ) COMPARE2
       }
+      UNPROTECT(2);
     } break;
     case REALSXP : {
       // grouping by integer64 makes sense (ids). grouping by float supported but a good use-case for that is harder to imagine
@@ -112,11 +124,18 @@ SEXP uniqlist(SEXP l, SEXP order)
         switch (TYPEOF(v)) {
         case INTSXP : case LGLSXP :  // NA_INTEGER==NA_LOGICAL checked in init.c
           b=INTEGER(v)[thisi]==INTEGER(v)[previ]; break;
-        case STRSXP :
+        case STRSXP : {
           // fix for #469, when key is set, duplicated calls uniqlist, where encoding
           // needs to be taken care of.
-          b=ENC2UTF8(STRING_ELT(v,thisi))==ENC2UTF8(STRING_ELT(v,previ)); break;  // marked non-utf8 encodings are converted to utf8 so as to match properly when inputs are of different encodings.
           // TODO: surely faster way than this two deep STRING_ELT()
+          SEXP vthisi=STRING_ELT(v,thisi), vprevi=STRING_ELT(v,previ);
+          b=vthisi==vprevi;
+          if (!b) {
+            SEXP u8thisi=PROTECT(ENC2UTF8(vthisi)), u8previ=PROTECT(ENC2UTF8(vprevi));
+            b=u8thisi==u8previ;  // marked non-utf8 encodings are converted to utf8 so as to match properly when inputs are of different encodings.
+            UNPROTECT(2);
+          }
+        } break;
         case REALSXP :
           ulv = (unsigned long long *)REAL(v);
           b = ulv[thisi] == ulv[previ]; // (gives >=2x speedup)
@@ -195,12 +214,15 @@ SEXP rleid(SEXP l, SEXP cols) {
         case INTSXP : case LGLSXP :
           same = INTEGER(jcol)[i]==INTEGER(jcol)[i-1];
           break;
-        case STRSXP :
-          same = STRING_ELT(jcol,i)==STRING_ELT(jcol,i-1);
-          // TODO: do we want to check encodings here now that forder seems to?
-          // Old comment : forder checks no non-ascii unknown, and either UTF-8 or Latin1 but not both.
-          //               So == pointers is ok given that check
-          break;
+        case STRSXP : {
+          SEXP jcolcur=STRING_ELT(jcol,i), jcolprev=STRING_ELT(jcol,i-1);
+          same = jcolcur==jcolprev;
+          if (!same) {
+            SEXP u8jcolcur=PROTECT(ENC2UTF8(jcolcur)), u8jcolprev=PROTECT(ENC2UTF8(jcolprev));
+            same = u8jcolcur==u8jcolprev;
+            UNPROTECT(2);
+          }
+        } break;
         case REALSXP : {
           long long *ll = (long long *)REAL(jcol);
           same = ll[i]==ll[i-1];
@@ -229,10 +251,19 @@ SEXP rleid(SEXP l, SEXP cols) {
     } break;
     case STRSXP : {
       const SEXP *jd = STRING_PTR_RO(jcol);
+      SEXP u8this=R_NilValue, u8prev=R_NilValue;
+      PROTECT_INDEX ithis, iprev;
+      PROTECT_WITH_INDEX(u8this, &ithis);
+      PROTECT_WITH_INDEX(u8prev, &iprev);
       for (R_xlen_t i=1; i<nrow; i++) {
-        bool same = jd[i]==jd[i-1];
+        bool same = jd[i]==jd[i-1] || (
+          REPROTECT(u8this=ENC2UTF8(jd[i]),   ithis),
+          REPROTECT(u8prev=ENC2UTF8(jd[i-1]), iprev),
+          u8this==u8prev
+        );
         ians[i] = (grp+=!same);
       }
+      UNPROTECT(2);
     } break;
     case REALSXP : {
       const long long *lljcol = (const long long *)REAL_RO(jcol);
@@ -313,9 +344,16 @@ SEXP nestedid(SEXP l, SEXP cols, SEXP order, SEXP grps, SEXP resetvals, SEXP mul
         case INTSXP: case LGLSXP:
           b = INTEGER(v)[thisi] >= INTEGER(v)[previ];
           break;
-        case STRSXP :
-          b = ENC2UTF8(STRING_ELT(v,thisi)) == ENC2UTF8(STRING_ELT(v,previ));
-          break;
+        case STRSXP : {
+          SEXP vthisi = STRING_ELT(v,thisi), vprevi = STRING_ELT(v,previ);
+          b = vthisi == vprevi;
+          if (!b) {
+            SEXP u8thisi = PROTECT(ENC2UTF8(vthisi));
+            SEXP u8previ = PROTECT(ENC2UTF8(vprevi));
+            b = u8thisi == u8previ;
+            UNPROTECT(2);
+          }
+        } break;
         case REALSXP: {
           double *xd = REAL(v);
           b = i64[j] ? ((int64_t *)xd)[thisi] >= ((int64_t *)xd)[previ] :

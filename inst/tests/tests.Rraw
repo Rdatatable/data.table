@@ -22040,3 +22040,43 @@ writeLines(c("id~u8-index~0~csv,year~u16-partition{2024@0|2025@30|2026@45},city~
 "4,2025,Zug,1.5",
 "5,2026,Bern,3"), csv<-tempfile(fileext=".csv"))
 test(2391.02, names(fread(csv)), c("id~u8-index~0~csv","year~u16-partition{2024@0|2025@30|2026@45}","city~str","amount~f64"), notOutput="trim zsv to csv", options=c(datatable.verbose=TRUE))
+
+# single-column uniqlist() may see multiple groups in a character vector containing identical but mixed-encoding strings, #7969
+# Requires two different non-UTF-8 encodings, whereas with a UTF-8 locale, R is quick to produce CE_UTF8 instead of CE_NATIVE strings.
+# On a UTF-8 system, reproducing this would require C Rf_mkChar() instead of enc2native().
+if (!l10n_info()$`UTF-8` && utf8_check(c("\uf8\ue4\ufc"))) local({
+  # the CE_UTF8 equivalent must not remain in the CHARSXP cache for long
+  s1 = enc2native(paste0("f\u{f8}\u{f8}", "b\u{e4}r", "q\u{fc}\u{fc}x"))
+  s2 = iconv(s1, to="latin1")
+  l = list(c(rep(c(s1, s2), times = 2000)))
+  on.exit(gctorture(FALSE))
+  gctorture2(40, 0)
+  test(2392.11, uniqlist(l), 1L)
+})
+
+# multi-column uniqlist() may see multiple groups in a single non-UTF-8 string group, #7969
+if (utf8_check(c("\ue4\ufc"))) local({
+  # must not retain the CE_UTF8 original in the CHARSXP cache
+  s1 = iconv(paste0("b\u{e4}z", "q\u{fc}\u{fc}x"), from = "UTF-8", to = "latin1")
+  l = list(rep(s1, times = 2500))
+  on.exit(gctorture(FALSE))
+  gctorture2(25)
+  test(2392.12, uniqlist(l[c(1, 1)]), 1L)
+})
+
+# rleid() ignored marked encodings, #7969
+s1 = "f\u{f8}\u{f8}b\u{e4}r"
+s2 = iconv(s1, from="UTF-8", to="latin1")
+x = list(c(s1, s2))
+test(2392.21, rleidv(x), c(1L, 1L))
+test(2392.22, rleidv(x[c(1,1)]), c(1L, 1L))
+rm(s1)
+# nestedid() did not protect ENC2UTF8() result, #7969
+s2 = iconv(paste0("f\u{f8}\u{f8}b\u{e4}r", "q\u{fc}\u{fc}x"), from="UTF-8", to="latin1")
+x = data.table::data.table(i = 1:100, s = rep(s2, times = 100))
+local({
+  on.exit(gctorture(FALSE))
+  gctorture2(5, 1)
+  test(2392.3, nrow(x[x, on = .(i >= i, s == s)]), 5050L)
+})
+rm(s2, x)
