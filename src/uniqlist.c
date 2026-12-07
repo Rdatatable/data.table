@@ -125,13 +125,16 @@ SEXP uniqlist(SEXP l, SEXP order)
         case INTSXP : case LGLSXP :  // NA_INTEGER==NA_LOGICAL checked in init.c
           b=INTEGER(v)[thisi]==INTEGER(v)[previ]; break;
         case STRSXP : {
-          int nprot = 0;
           // fix for #469, when key is set, duplicated calls uniqlist, where encoding
           // needs to be taken care of.
-          SEXP vthisi=STRING_ELT(v,thisi), vprevi=STRING_ELT(v,previ);
-          b=(vthisi==vprevi) || (nprot=2, PROTECT(ENC2UTF8(vthisi))==PROTECT(ENC2UTF8(vprevi)));  // marked non-utf8 encodings are converted to utf8 so as to match properly when inputs are of different encodings.
           // TODO: surely faster way than this two deep STRING_ELT()
-          UNPROTECT(nprot);
+          SEXP vthisi=STRING_ELT(v,thisi), vprevi=STRING_ELT(v,previ);
+          b=vthisi==vprevi;
+          if (!b) {
+            SEXP u8thisi=PROTECT(ENC2UTF8(vthisi)), u8previ=PROTECT(ENC2UTF8(vprevi));
+            b=u8thisi==u8previ;  // marked non-utf8 encodings are converted to utf8 so as to match properly when inputs are of different encodings.
+            UNPROTECT(2);
+          }
         } break;
         case REALSXP :
           ulv = (unsigned long long *)REAL(v);
@@ -213,9 +216,12 @@ SEXP rleid(SEXP l, SEXP cols) {
           break;
         case STRSXP : {
           SEXP jcolcur=STRING_ELT(jcol,i), jcolprev=STRING_ELT(jcol,i-1);
-          int nprot = 0;
-          same = jcolcur==jcolprev || (nprot=2, PROTECT(ENC2UTF8(jcolcur))==PROTECT(ENC2UTF8(jcolprev)));
-          UNPROTECT(nprot);
+          same = jcolcur==jcolprev;
+          if (!same) {
+            SEXP u8jcolcur=PROTECT(ENC2UTF8(jcolcur)), u8jcolprev=PROTECT(ENC2UTF8(jcolprev));
+            same = u8jcolcur==u8jcolprev;
+            UNPROTECT(2);
+          }
         } break;
         case REALSXP : {
           long long *ll = (long long *)REAL(jcol);
@@ -339,10 +345,14 @@ SEXP nestedid(SEXP l, SEXP cols, SEXP order, SEXP grps, SEXP resetvals, SEXP mul
           b = INTEGER(v)[thisi] >= INTEGER(v)[previ];
           break;
         case STRSXP : {
-          int nprot = 0;
           SEXP vthisi = STRING_ELT(v,thisi), vprevi = STRING_ELT(v,previ);
-          b = (vthisi==vprevi) || (nprot=2, PROTECT(ENC2UTF8(vthisi))==PROTECT(ENC2UTF8(vprevi)));
-          UNPROTECT(nprot);
+          b = vthisi == vprevi;
+          if (!b) {
+            SEXP u8thisi = PROTECT(ENC2UTF8(vthisi));
+            SEXP u8previ = PROTECT(ENC2UTF8(vprevi));
+            b = u8thisi == u8previ;
+            UNPROTECT(2);
+          }
         } break;
         case REALSXP: {
           double *xd = REAL(v);
