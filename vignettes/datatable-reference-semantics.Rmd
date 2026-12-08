@@ -338,7 +338,7 @@ There are three particular places where `copy()` function is essential:
 
 * And `ans` contains the maximum speed corresponding to each month.
 
-However we could improve this functionality further by *shallow* copying instead of *deep* copying. In fact, we would very much like to [provide this functionality for `v1.9.8`](https://github.com/Rdatatable/data.table/issues/617). We will touch up on this again in the *data.table design* vignette.
+However we could improve this functionality further by *shallow* copying instead of *deep* copying. This is currently an [open feature request](https://github.com/Rdatatable/data.table/issues/617) which, when implemented, would allow `copy()` to duplicate a column only when `:=` assigns to it.
 
 #
 

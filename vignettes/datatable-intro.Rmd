@@ -316,7 +316,7 @@ ans
 
 * Note that we did not wrap `.N` with `list()` or `.()`. Therefore, a vector is returned.
 
-We could have accomplished the same operation by doing `nrow(flights[origin == "JFK" & month == 6L])`. However, it would have to subset the entire `data.table` first corresponding to the *row indices* in `i` *and then* return the rows using `nrow()`, which is unnecessary and inefficient. We will cover this and other optimisation aspects in detail under the *`data.table` design* vignette.
+We could have accomplished the same operation by doing `nrow(flights[origin == "JFK" & month == 6L])`. However, it would have to subset the entire `data.table` first corresponding to the *row indices* in `i` *and then* return the rows using `nrow()`, which is unnecessary and inefficient. We will cover this and other optimisation aspects in detail under the *`data.table` benchmarking* vignette.
 
 ### h) Great! But how can I refer to columns by names in `j` (like in a `data.frame`)? {#refer-j}
 
