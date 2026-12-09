@@ -10,6 +10,11 @@ copy_names = function(ans, nm) {
   ans
 }
 
+floor_to_int = function(x) {
+  if (is.double(x) && !inherits(x, "integer64")) as.integer(floor(unclass(x)))
+  else as.integer(x)           # integer: no double round trip. integer64, complex, etc.: dispatch to their own methods
+}
+
 as.IDate.default = function(x, ..., tz = attr(x, "tzone", exact=TRUE)) {
   if (is.null(tz)) tz = "UTC"
   if (is.character(x)) {
@@ -23,7 +28,7 @@ as.IDate.numeric = function(x, origin = "1970-01-01", ...) {
   if (origin=="1970-01-01") {
     # standard epoch
     nm = names(x)
-    x = as.integer(x)
+    x = floor_to_int(x)
     class(x) = c("IDate", "Date")
     # We used to use structure() here because class(x)<- copied several times in R before v3.1.0
     # Since R 3.1.0 improved class()<- and data.table's oldest oldest supported R is now >3.1.0, we can use class<- again
@@ -32,13 +37,13 @@ as.IDate.numeric = function(x, origin = "1970-01-01", ...) {
     copy_names(x, nm)
   } else {
     # only call expensive as.IDate.character if we have to
-    as.IDate(origin, ...) + copy_names(as.integer(x), names(x))
+    as.IDate(origin, ...) + copy_names(floor_to_int(x), names(x))
   }
 }
 
 as.IDate.Date = function(x, ...) {
   nm = names(x)
-  x = as.integer(x)                 # if already integer, x will be left unchanged as the original input
+  x = floor_to_int(x)               # Convert to integer, rounding fractional values down
   class(x) = c("IDate", "Date")     # class()<- will copy if as.integer() did not create, and may not if it did we hope
   copy_names(x, nm)
 }
@@ -393,20 +398,8 @@ yday    = function(x) convertDate(as.IDate(x), "yday")
 wday    = function(x) convertDate(as.IDate(x), "wday")
 mday    = function(x) convertDate(as.IDate(x), "mday")
 week    = function(x) convertDate(as.IDate(x), "week")
-# TODO(#3279): Investigate if improved as.IDate() makes our below implementation faster than this
-isoweek = function(x) as.integer(format(as.IDate(x), "%V"))
-  # ISO 8601-conformant week, as described at
-  #   https://en.wikipedia.org/wiki/ISO_week_date
-  # Approach:
-  # * Find nearest Thursday to each element of x
-  # * Find the number of weeks having passed between
-  #   January 1st of the year of the nearest Thursdays and x
-
-#  x = as.IDate(x)   # number of days since 1 Jan 1970 (a Thurs)
-#  nearest_thurs = as.IDate(7L * (as.integer(x + 3L) %/% 7L))
-#  year_start = as.IDate(format(nearest_thurs, '%Y-01-01'))
-#  1L + (nearest_thurs - year_start) %/% 7L
-isoyear = function(x) as.integer(format(as.IDate(x), "%G"))
+isoweek = function(x) convertDate(as.IDate(x), "isoweek")
+isoyear = function(x) convertDate(as.IDate(x), "isoyear")
 
 month   = function(x) convertDate(as.IDate(x), "month")
 quarter = function(x) convertDate(as.IDate(x), "quarter")
@@ -437,6 +430,6 @@ yearqtr = function(x, format = c("numeric", "character")) {
 }
 
 convertDate = function(x, type) {
-  type = match.arg(type, c("yday", "wday", "mday", "week", "month", "quarter", "year", "yearmon", "yearqtr"))
+  type = match.arg(type, c("yday", "wday", "mday", "week", "isoweek", "isoyear", "month", "quarter", "year", "yearmon", "yearqtr"))
   .Call(CconvertDate, x, type)
 }
