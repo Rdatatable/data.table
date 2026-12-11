@@ -124,6 +124,7 @@
 
 11. `fread()` will now detect and automatically trim [zsv](https://codeberg.org/jangorecki/zsv) metadata embedded in column names of a csv file. [#7963](https://github.com/Rdatatable/data.table/pull/7963)
 
+12. The C routines registered for `.Call` in `init.c` now declare their actual number of arguments instead of `-1`, so R can check the argument count on each call [#7948](https://github.com/Rdatatable/data.table/issues/7948). Thanks @aitap for the report and @vanshikaMaheshwari for the fix.
 
 ## data.table [v1.18.6.1](https://github.com/Rdatatable/data.table/milestone/47) (22 August 2026)
 
