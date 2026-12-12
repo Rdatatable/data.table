@@ -22060,11 +22060,12 @@ if (!l10n_info()$`UTF-8` && utf8_check(c("\uf8\ue4\ufc"))) local({
 # provide coverage
 s1 = "f\u{f8}\u{f8}"
 s2 = iconv(s1, from="UTF-8", to="latin1")
-l = list(c("hello", rep(c(s1, s1, s2, s2), times = 10), "bye"))
-test(2393.111, uniqlist(l), INT(1, 2, 42))
-test(2393.112, uniqlist(l[c(1,1)]), INT(1, 2, 42))
-test(2393.113, uniqlist(l, seq_along(l[[1]])), INT(1, 2, 42))
-rm(s1, s2, l)
+l = list(c("hello", rep(c(s1, s1, s2, s2, "baz"), times = 500), "bye"))
+ans = cumsum(c(1L, rep(c(1L, 4L), length.out = 1001)))
+test(2393.111, uniqlist(l), ans)
+test(2393.112, uniqlist(l[c(1,1)]), ans)
+test(2393.113, uniqlist(l, seq_along(l[[1]])), ans)
+rm(s1, s2, l, ans)
 
 # multi-column uniqlist() may see multiple groups in a single non-UTF-8 string group, #7969
 local({
