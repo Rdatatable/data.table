@@ -22055,7 +22055,7 @@ if (!l10n_info()$`UTF-8` && utf8_check(c("\uf8\ue4\ufc"))) local({
 })
 
 # multi-column uniqlist() may see multiple groups in a single non-UTF-8 string group, #7969
-if (utf8_check(c("\ue4\ufc"))) local({
+local({
   # must not retain the CE_UTF8 original in the CHARSXP cache
   s1 = iconv(paste0("b\u{e4}z", "q\u{fc}\u{fc}x"), from = "UTF-8", to = "latin1")
   l = list(rep(s1, times = 2500))
