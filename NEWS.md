@@ -100,6 +100,8 @@
 
 23. `as.IDate()` now correctly handles fractional `Date` and numeric inputs by rounding down instead of truncating toward zero, [#7952](https://github.com/Rdatatable/data.table/issues/7952). Thanks to @TimTaylor for reporting, @ben-schwen for suggesting the approach, and @simplymayank for implementing the fix.
 
+24. By-group operations on R < 4.6.0 are now safer. Between 1.18.0 and 1.18.6.1, when `data.table` shrunk a temporary non-atomic per-group column (list, character, or expression), it left unprotected values past its end. If these values were garbage-collected, the column became unsafe to enlarge again, causing a crash or memory corruption. Thanks to @yk-tanigawa for the report and @aitap for the fix.
+
 ### Notes
 
 1. {data.table} now depends on R 3.5.0 (2018).

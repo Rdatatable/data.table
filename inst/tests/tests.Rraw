@@ -22040,3 +22040,7 @@ writeLines(c("id~u8-index~0~csv,year~u16-partition{2024@0|2025@30|2026@45},city~
 "4,2025,Zug,1.5",
 "5,2026,Bern,3"), csv<-tempfile(fileext=".csv"))
 test(2391.02, names(fread(csv)), c("id~u8-index~0~csv","year~u16-partition{2024@0|2025@30|2026@45}","city~str","amount~f64"), notOutput="trim zsv to csv", options=c(datatable.verbose=TRUE))
+
+# On R < 4.6, R_resizeVector allowed use-after-free due to stale past-the-end vector elements, #7973
+DT = data.table(g = c(1L, 2L, 3L, 2L, 2L), v = lapply(1:5, function(i) as.numeric(seq_len(100) + i)))
+test(2392, DT[, { gc(); .(n = length(v), s = sum(unlist(v))) }, by = g], data.table(g = INT(1, 2, 3), n = INT(1, 3, 1), s = c(5150, 16250, 5350)))

@@ -748,6 +748,18 @@ void R_resizeVector_(SEXP x, R_xlen_t newlen) {
     internal_error(__func__, "attempt to resize a non-resizable vector"); // # nocov
   if (newlen > XTRUELENGTH(x))
     internal_error(__func__, "newlen=%g exceeds maxlen=%g", (double)newlen, (double)R_maxLength(x)); // # nocov
+  R_xlen_t curlen = XLENGTH(x);
+  switch (TYPEOF(x)) {
+  case VECSXP:
+  case EXPRSXP:
+    for (R_xlen_t i = newlen; i < curlen; ++i)
+      SET_VECTOR_ELT(x, i, R_NilValue);
+    break;
+  case STRSXP:
+    for (R_xlen_t i = newlen; i < curlen; ++i)
+      SET_STRING_ELT(x, i, R_BlankString);
+    break;
+  }
   SETLENGTH(x, newlen);
 }
 #endif
