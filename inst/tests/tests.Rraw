@@ -22085,10 +22085,10 @@ test(2393.22, rleidv(x[c(1,1)]), INT(1, 2, 2, 3))
 rm(s1)
 # nestedid() did not protect ENC2UTF8() result, #7969
 s2 = iconv(paste0("f\u{f8}\u{f8}b\u{e4}r", "q\u{fc}\u{fc}x"), from="UTF-8", to="latin1")
-x = data.table(i = 1:100, s = c("hello", rep(s2, times = 98), "bye"))
+x = data.table(i = 1:150, s = c("hello", rep(s2, times = 148), "bye"))
 local({
   on.exit(gctorture(FALSE))
-  gctorture2(5, 1)
-  test(2393.3, nrow(x[x, on = .(i >= i, s == s)]), 4853L)
+  gctorture2(10, 1)
+  test(2393.3, nrow(x[x, on = .(i >= i, s == s)]), 11028L)
 })
 rm(s2, x)

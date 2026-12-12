@@ -368,7 +368,7 @@ void bmerge_r(int xlowIn, int xuppIn, int ilowIn, int iuppIn, int col, int thisg
     // not sure why non-EQ is not supported for STRSXP though as it seems straightforward (StrCmp returns sign to indicate GT or LT)
     const SEXP *icv = STRING_PTR_RO(ic);
     const SEXP *xcv = STRING_PTR_RO(xc);
-    const SEXP ival = ENC2UTF8(icv[ir]);
+    const SEXP ival = PROTECT(ENC2UTF8(icv[ir]));
     #undef ISNAT
     #undef WRAP
     #define ISNAT(x) (x) // ISNAT only used for non-equi which doesn't occur for STRSXP
@@ -376,6 +376,7 @@ void bmerge_r(int xlowIn, int xuppIn, int ilowIn, int iuppIn, int col, int thisg
     DO(int tmp=StrCmp(ENC2UTF8(xcv[XIND(mid)]), ival), tmp<0, tmp>0, int, 0, 0, ival)
     // NA_STRING are allowed and joined to; does not do ENC2UTF8 again inside StrCmp
     // TO DO: deal with mixed encodings and locale optionally; could StrCmp non-ascii in a thread-safe non-alloc manner
+    UNPROTECT(1);
   } break;
   case REALSXP :
     if (INHERITS(xc, char_integer64)) {
