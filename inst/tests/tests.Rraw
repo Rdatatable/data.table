@@ -22048,11 +22048,19 @@ if (!l10n_info()$`UTF-8` && utf8_check(c("\uf8\ue4\ufc"))) local({
   # the CE_UTF8 equivalent must not remain in the CHARSXP cache for long
   s1 = enc2native(paste0("f\u{f8}\u{f8}", "b\u{e4}r", "q\u{fc}\u{fc}x"))
   s2 = iconv(s1, to="latin1")
-  l = list(c(rep(c(s1, s2), times = 2000)))
+  l = list(c("hello", rep(c(s1, s1, s2, s2), times = 2000), "bye"))
   on.exit(gctorture(FALSE))
-  gctorture2(40, 0)
-  test(2392.11, uniqlist(l), 1L)
+  gctorture2(15, 0)
+  test(2392.11, uniqlist(l), INT(1, 2, 8002))
 })
+# provide coverage
+s1 = "f\u{f8}\u{f8}"
+s2 = iconv(s1, from="UTF-8", to="latin1")
+l = list(c("hello", rep(c(s1, s1, s2, s2), times = 10), "bye"))
+test(2392.111, uniqlist(l), INT(1, 2, 42))
+test(2392.112, uniqlist(l[c(1,1)]), INT(1, 2, 42))
+test(2392.113, uniqlist(l, seq_along(l[[1]])), INT(1, 2, 42))
+rm(s1, s2, l)
 
 # multi-column uniqlist() may see multiple groups in a single non-UTF-8 string group, #7969
 local({
@@ -22067,16 +22075,16 @@ local({
 # rleid() ignored marked encodings, #7969
 s1 = "f\u{f8}\u{f8}b\u{e4}r"
 s2 = iconv(s1, from="UTF-8", to="latin1")
-x = list(c(s1, s2))
-test(2392.21, rleidv(x), c(1L, 1L))
-test(2392.22, rleidv(x[c(1,1)]), c(1L, 1L))
+x = list(c("hello", s1, s2, "bye"))
+test(2392.21, rleidv(x), INT(1, 2, 2, 3))
+test(2392.22, rleidv(x[c(1,1)]), INT(1, 2, 2, 3))
 rm(s1)
 # nestedid() did not protect ENC2UTF8() result, #7969
 s2 = iconv(paste0("f\u{f8}\u{f8}b\u{e4}r", "q\u{fc}\u{fc}x"), from="UTF-8", to="latin1")
-x = data.table::data.table(i = 1:100, s = rep(s2, times = 100))
+x = data.table(i = 1:100, s = c("hello", rep(s2, times = 98), "bye"))
 local({
   on.exit(gctorture(FALSE))
   gctorture2(5, 1)
-  test(2392.3, nrow(x[x, on = .(i >= i, s == s)]), 5050L)
+  test(2392.3, nrow(x[x, on = .(i >= i, s == s)]), 4853L)
 })
 rm(s2, x)
