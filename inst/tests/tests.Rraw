@@ -22106,3 +22106,13 @@ local({
  test(2393.41, all(between(x, l, u)))
  test(2393.42, all(between(x, l, u, check = TRUE)))
 })
+# is.sorted() did not protect temporary ENC2UTF8() values, #7969
+local({
+ on.exit(gctorture(FALSE))
+ s = iconv(sprintf("f\u{f8}\u{f8}b\u{e4}r%s%09d", strrep("a", 40960), 1:1000), to="latin1")
+ gc(full = TRUE)
+ l = list(s, s)
+ gctorture2(11, 0, TRUE)
+ test(2393.51, is.sorted(s))
+ test(2393.52, is.sorted(l))
+})
