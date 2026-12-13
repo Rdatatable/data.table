@@ -22102,7 +22102,7 @@ local({
  x = sample(s[9:16], 1000, TRUE)
  u = sample(s[17:24], 1000, TRUE)
  gctorture2(11, 0, TRUE)
- # requires a sanitized build to crash
+ # crashes on Windows, also on sanitized builds on Linux
  test(2393.41, all(between(x, l, u)))
  test(2393.42, all(between(x, l, u, check = TRUE)))
 })
