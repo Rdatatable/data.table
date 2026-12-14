@@ -22045,15 +22045,19 @@ test(2391.02, names(fread(csv)), c("id~u8-index~0~csv","year~u16-partition{2024@
 DT = data.table(g = c(1L, 2L, 3L, 2L, 2L), v = lapply(1:5, function(i) as.numeric(seq_len(100) + i)))
 test(2392, DT[, { gc(); .(n = length(v), s = sum(unlist(v))) }, by = g], data.table(g = INT(1, 2, 3), n = INT(1, 3, 1), s = c(5150, 16250, 5350)))
 
-# single-column uniqlist() may see multiple groups in a character vector containing identical but mixed-encoding strings, #7969
+# uniqlist() may see multiple groups in a character vector containing identical but mixed-encoding strings, #7969
 # Requires two different non-UTF-8 encodings, whereas with a UTF-8 locale, R is quick to produce CE_UTF8 instead of CE_NATIVE strings.
 # On a UTF-8 system, reproducing this would require C Rf_mkChar() instead of enc2native().
 if (!l10n_info()$`UTF-8` && utf8_check(c("\uf8\ue4\ufc"))) {
   # the CE_UTF8 equivalent must not remain in the CHARSXP cache for long
-  s1 = enc2native(paste0("f\u{f8}\u{f8}", "b\u{e4}r", "q\u{fc}\u{fc}x"))
+  s1 = enc2native(paste0("f\u{f8}\u{f8}", "\u{e4}r", "q\u{fc}\u{fc}"))
   s2 = iconv(s1, to="latin1")
   l = list(c("hello", rep(c(s1, s1, s2, s2), times = 2000), "bye"))
   test(2393.11, local({ on.exit(gctorture(FALSE)); gctorture2(15, 0); uniqlist(l) }), INT(1, 2, 8002))
+  s1 = enc2native(paste0("\u{f8}\u{f8}", "b\u{e4}", "\u{fc}\u{fc}x"))
+  s2 = iconv(s1, to="latin1")
+  l = list(c("hello", rep(c(s1, s1, s2, s2), times = 2000), "bye"))
+  test(2393.1105, local({ on.exit(gctorture(FALSE)); gctorture2(15, 0); uniqlist(l[c(1,1)]) }), INT(1, 2, 8002))
   rm(s1, s2, l)
 }
 # provide coverage
