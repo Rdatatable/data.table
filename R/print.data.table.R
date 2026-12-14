@@ -302,7 +302,7 @@ trunc_cols_message = function(not_printed, abbs, class, col.names){
   n = length(not_printed)
   if (class && col.names != "none") classes = paste0(" ", tail(abbs, n)) else classes = ""
   items = paste0(not_printed, classes)
-  if (length(items) > 10L) items = c(items[1:10], "\u2026")
+  if (length(items) > 10L) items = c(items[1:10], "...")
   items = paste0(items, c(rep(",", length(items) - 1L), "]"))
   items[1L] = paste0("[", items[1L])
   tmpl = ngettext(n, "%d variable not shown: %s\n", "%d variables not shown: %s\n")
