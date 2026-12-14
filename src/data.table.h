@@ -68,7 +68,14 @@
 // to ENC2UTF as all, the pointer value can just be compared by the calling code without dereferencing it. It may still be worth
 // timing the impact and manually avoiding (is there an IS_ASCII on the character vector rather than testing each item every time?)
 #define NEED2UTF8(s) !(IS_ASCII(s) || (s)==NA_STRING || IS_UTF8(s))
-#define ENC2UTF8(s) (!NEED2UTF8(s) ? (s) : mkCharCE(translateCharUTF8(s), CE_UTF8))
+static inline SEXP asCharUTF8(SEXP x) {
+  void *vmax = vmaxget();
+  const char *str = translateCharUTF8(x);
+  SEXP ret = mkCharCE(str, CE_UTF8);
+  vmaxset(vmax);
+  return ret;
+}
+#define ENC2UTF8(s) (!NEED2UTF8(s) ? (s) : asCharUTF8(s))
 
 // R has been providing a widely portable definition, but since that's not documented, define our own too
 #ifndef NORET
