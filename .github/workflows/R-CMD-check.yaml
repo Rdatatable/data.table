@@ -68,6 +68,10 @@ jobs:
 
       - uses: yihui/actions/setup-r-dependencies@HEAD
 
+      - name: Install checkbashisms
+        if: runner.os == 'macOS'
+        run: brew install checkbashisms
+
       - uses: yihui/actions/check-r-package@HEAD
         with:
           check-args: "--no-manual --as-cran"
