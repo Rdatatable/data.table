@@ -73,15 +73,19 @@ SEXP uniqlist(SEXP l, SEXP order)
       PROTECT_WITH_INDEX(u8elem, &pelem);
       if (via_order) {
         COMPARE1_VIA_ORDER && (
-          REPROTECT(u8elem=ENC2UTF8(elem), pelem),
-          REPROTECT(u8prev=ENC2UTF8(prev), pprev),
-          u8elem!=u8prev
+          (!NEED2UTF8(elem) && !NEED2UTF8(prev)) || (
+            REPROTECT(u8elem=ENC2UTF8(elem), pelem),
+            REPROTECT(u8prev=ENC2UTF8(prev), pprev),
+            u8elem!=u8prev
+          )
         ) COMPARE2   // but most of the time they are equal, so ENC2UTF8 doesn't need to be called
       } else {
         COMPARE1           && (
-          REPROTECT(u8elem=ENC2UTF8(elem), pelem),
-          REPROTECT(u8prev=ENC2UTF8(prev), pprev),
-          u8elem!=u8prev
+          (!NEED2UTF8(elem) && !NEED2UTF8(prev)) || (
+            REPROTECT(u8elem=ENC2UTF8(elem), pelem),
+            REPROTECT(u8prev=ENC2UTF8(prev), pprev),
+            u8elem!=u8prev
+          )
         ) COMPARE2
       }
       UNPROTECT(2);
