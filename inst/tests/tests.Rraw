@@ -73,6 +73,7 @@ if (exists("test.data.table", .GlobalEnv, inherits=FALSE)) {
   setfrev = data.table:::setfrev
   shallow = data.table:::shallow # until exported
   .shallow = data.table:::.shallow
+  startsWithAny = data.table:::startsWithAny
   stopf = data.table:::stopf
   test = data.table:::test
   uniqlengths = data.table:::uniqlengths
@@ -5437,6 +5438,7 @@ test(1343.3, fread("A,B\n1,TRUE\n2,\n3,FALSE"), data.table(A=1:3, B=c(TRUE,NA,FA
 test(1343.4, fread("A,B\n1,True\n2,\n3,False"), data.table(A=1:3, B=c(TRUE,NA,FALSE)))
 test(1343.5, fread("A,B\n1,true\n2,\n3,false"), data.table(A=1:3, B=c(TRUE,NA,FALSE)))
 test(1343.6, fread("A,B\n1,true\n2,NA\n3,"), data.table(A=1:3, B=c(TRUE,NA,NA)))
+test(1343.7, fread("A,B\n1,true\n2,tree\n3,false"), data.table(A=1:3, B=c("true","tree","false")))
 test(1344.1, fread("A,B\n1,2\n0,3\n,1\n", logical01=FALSE), data.table(A=c(1L,0L,NA),      B=c(2L,3L,1L)))
 test(1344.2, fread("A,B\n1,2\n0,3\n,1\n", logical01=TRUE),  data.table(A=c(TRUE,FALSE,NA), B=c(2L,3L,1L)))
 test(1344.3, fread("A,B\nY,2\nN,3\nNA,1\n", logicalYN=FALSE), data.table(A=c('Y','N',NA),    B=c(2L,3L,1L)))
@@ -5557,6 +5559,12 @@ test(1362.15, DT[, c(list(.I, mean(y)), lapply(.SD, mean)), by=x, verbose=TRUE],
   output="Old mean optimization changed j from 'list(.I, mean(y), mean(y), mean(z))' to 'list(.I, .External(Cfastmean, y, FALSE), .External(Cfastmean, y, FALSE), .External(Cfastmean, z, FALSE))'")
 DT[, w:=c(3i,4i,5i,6i,7i)]
 test(1362.16, DT[, .(mean(w), y*2), by=x], error="fastmean was passed type complex, not numeric or logical")
+
+# The first 1 is lost in the sum. Check fastmean's rounding correction against base R (#6114).
+DT = data.table(g=1L, x=c(2^120, 1, -2^120, 1, NA_real_))
+old = options(datatable.optimize=1L)  # disable GForce
+test(1362.17, DT[, mean(x, na.rm=TRUE), by=g]$V1, mean(DT$x, na.rm=TRUE))
+options(old)
 
 # setDT(DT), when input is already a data.table checks if selfrefok and if not, does alloc.col again.
 DT = list(data.frame(x=1:5, y=6:10))
@@ -5859,6 +5867,18 @@ test(1372.91, load(testDir("test1372-1.Rdata")), c("i","x"))  # 3432
 test(1372.92, foverlaps(i, x, mult="all", type="equal", nomatch=NULL, which=TRUE),
               data.table(xid=INT(11,35,35,45,45,45,46,46,46,46),
                          yid=INT(20,39,40,52,53,54,55,56,57,58)))
+
+# Point intervals matching more than one row (#6114)
+i = data.table(iid=7L, start=2L, end=2L)
+x = data.table(xid=1:3, start=c(1L,2L,2L), end=c(1L,2L,2L), key="start,end")
+test(1372.93, foverlaps(i, x, mult="first", type="equal", which=TRUE), 2L)
+test(1372.94, foverlaps(i, x, mult="last", type="equal")[, .(iid, xid)],
+              data.table(iid=7L, xid=3L))
+
+# The last overlap can be a point at the start of the query interval (#6114)
+i = data.table(start=1L, end=2L)
+x = data.table(start=1L, end=1L, key="start,end")
+test(1372.95, foverlaps(i, x, mult="last", which=TRUE), 1L)
 
 # fix for bug in address - #824
 # was temporarily disabled in issue #2619
@@ -11862,6 +11882,10 @@ if (test_longdouble) {  #3258
     fread("G\n0.000000000000000000000000000000000000000000000000000000000000449548\n"),
     data.table(G=c(4.49548e-61))))
 }
+test(1830.9, fread("B\nqNaN\naNaN\nsNaN", header=TRUE), data.table(B=c("qNaN","aNaN","sNaN")))
+# Equivalent values on either side of the exponent cutoff (#6114)
+DT = fread("A\n1e301\n10e300", header=TRUE)
+test(1830.91, identical(DT$A[1L], DT$A[2L]))
 
 # Test that integers just above 128 or 256 characters in length parse as strings, not as integers/floats
 # This guards against potential overflows in the count of digits
@@ -11871,6 +11895,8 @@ test(1831.1, fread(paste0("A\n", src1)), data.table(A=src1))
 test(1831.2, fread(paste0("A\n", src2)), data.table(A=src2))
 test(1831.3, fread(paste0("A\n", src2, ".33")), data.table(A=1.2345678900987655e+259))
 test(1831.4, fread(paste0("A\n", "1.", src2)), data.table(A=1.1234567890098766))
+# A long integer followed by '|' should still be read as character (#6114).
+test(1831.5, fread(paste0("A|B\n", src1, "|1"), sep="|"), data.table(A=src1, B=1L))
 
 DT = as.data.table(matrix(5L, nrow=10, ncol=10))
 test(1832.1, fwrite(DT, f<-tempfile(), verbose=TRUE), output="Column writers")
@@ -12462,6 +12488,11 @@ test(1888.6, y<-fsort(x,verbose=TRUE), output="nth=.*Top 20 MSB counts")
 test(1888.7, !base::is.unsorted(y))
 test(1888.8, fsort(x,verbose=1), error="'verbose' must be TRUE or FALSE")
 test(1888.9, fsort(c(1L, 2L, 3L, 4L), internal = TRUE), c(1L, 2L, 3L, 4L))
+# Adjacent doubles and ties in the first radix pass (#6114)
+x = c(1 + .Machine$double.eps, 1)
+test(1888.91, identical(fsort(x), base::sort(x)))
+x = c(rep(x, 128L), 1 + 2^-36)
+test(1888.92, identical(fsort(x), base::sort(x)))
 rm(x, y)
 
 # doubling of savetl buffer (currently starts with 100)
@@ -13165,6 +13196,10 @@ test(1958.21, fread(sprintf('%s%s\n', 'a,b', paste0('\n', sample(c('', '3'), 6e5
   data.table(a=integer(), b=character()))
 test(1958.22, fread(sprintf('%s%s\n', 'a,b', paste0('\n', sample(c('', '3'), 6e5L, TRUE), sample(c(',a',',b',',c'), 6e5L, TRUE), collapse="")), nrows=0L, nThread=1L),
   data.table(a=integer(), b=character()))
+# With nrows=0, sample the end of single-column input to infer its type (#6114)
+txt = paste0(strrep("1\n", 4000L), strrep("x\n", 1000L))
+test(1958.23, fread(text=txt, sep="\n", header=FALSE, nrows=0L),
+  data.table(V1=character()))
 
 # Skip should work with all types of newlines #3006
 eols = c("\n", "\r\n", "\r", "\n\r")
@@ -16220,6 +16255,7 @@ test(2116.15, allNA(list()))        # same as all(is.na(list()))
 test(2116.16, allNA(list(NA, NA_character_)), error="Unsupported type 'list' passed to allNA")  # base R returns true
 test(2116.17, allNA(list(NA, NA)),            error="Unsupported type 'list' passed to allNA")  # base R returns true
 test(2116.18, allNA(list(NA, c(NA,NA))),      error="Unsupported type 'list' passed to allNA")  # base R returns false
+test(2116.19, allNA(NA_complex_))
 
 # don't create NA factor level when assigning to factor from character; bug in v1.12.2 noticed in dev part of PR#3909
 DT = data.table(a=factor(LETTERS[1:3]))
@@ -17315,6 +17351,7 @@ test(2194.6, endsWithAny(character(), 'a'), error="Internal error.*types or leng
 needed_chars = c("\u0105", "\u017E", "\u016B", "\u012F", "\u0173", "\u0117", "\u0161", "\u0119")
 txt = parse(text='readLines(testDir("issue_563_fread.txt"))')
 test(2194.7, requires_utf8=needed_chars, endsWithAny(eval(txt), 'B'), error="Internal error.*types or lengths incorrect") # txt is length 5
+test(2194.8, startsWithAny('abcd', c('xy','ab')), 2L)
 
 # uniqueN(x, by=character()) was internal error, #4594
 DT = data.table(idx=c(1L,2L,1L,3L), value="val")
@@ -17467,6 +17504,7 @@ test(2210.23, data.table()[-1L, nomatch=0], data.table(), warning=c("Please use 
 test(2210.24, DT[-c(1L,0L)], data.table(x=2:4)) # codecov gap, not related to nomatch
 test(2210.25, DT[-c(1L,0L), nomatch=NULL], data.table(x=2:4))
 test(2210.26, DT[-c(1L,0L), nomatch=0], data.table(x=2:4), warning="Please use nomatch=NULL")
+test(2210.27, DT[4:5, nomatch=NULL, which=TRUE], 4L)  # keep the last valid index
 
 # NA in i would segfault gforce, #1994
 DT = data.table(a=1L, b=2, c="a", grp=1L)
