@@ -354,6 +354,7 @@ void bmerge_r(int xlowIn, int xuppIn, int ilowIn, int iuppIn, int col, int thisg
     }                                                                                             \
     /* ilow and iupp now surround the group in ic, too */
 
+  int nprot = 0;
   switch (TYPEOF(xc)) {
   case LGLSXP : case INTSXP : {  // including factors
     const int *icv = isDataCol ? INTEGER_RO(ic) : NULL;
@@ -368,7 +369,7 @@ void bmerge_r(int xlowIn, int xuppIn, int ilowIn, int iuppIn, int col, int thisg
     // not sure why non-EQ is not supported for STRSXP though as it seems straightforward (StrCmp returns sign to indicate GT or LT)
     const SEXP *icv = STRING_PTR_RO(ic);
     const SEXP *xcv = STRING_PTR_RO(xc);
-    const SEXP ival = ENC2UTF8(icv[ir]);
+    const SEXP ival = PROTECT(ENC2UTF8(icv[ir])); ++nprot;
     #undef ISNAT
     #undef WRAP
     #define ISNAT(x) (x) // ISNAT only used for non-equi which doesn't occur for STRSXP
@@ -403,6 +404,7 @@ void bmerge_r(int xlowIn, int xuppIn, int ilowIn, int iuppIn, int col, int thisg
   default: // # nocov
     internal_error("Invalid join/merge type '%s' should have been caught earlier", type2char(TYPEOF(xc))); // # nocov
   }
+  UNPROTECT(nprot);
 
   if (xlow<xupp-1 || rollLow || rollUpp) { // if value found, xlow and xupp surround it, unlike standard binary search where low falls on it
     if (col<ncol-1) {  // could include col==-1 here (a non-equi non-data column)

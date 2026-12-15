@@ -178,25 +178,33 @@ SEXP between(SEXP x, SEXP lower, SEXP upper, SEXP incbounds, SEXP NAboundsArg, S
     const SEXP *lp = STRING_PTR_RO(lower);
     const SEXP *up = STRING_PTR_RO(upper);
     const SEXP *xp = STRING_PTR_RO(x);
-    #define LCMP (strcmp(CHAR(ENC2UTF8(l)),CHAR(ENC2UTF8(elem)))<=-open)
-    #define UCMP (strcmp(CHAR(ENC2UTF8(elem)),CHAR(ENC2UTF8(u)))<=-open)
+    #define LCMP (strcmp(CHAR(u8l),CHAR(u8elem))<=-open)
+    #define UCMP (strcmp(CHAR(u8elem),CHAR(u8u))<=-open)
     // TODO if all ascii can be parallel, otherwise ENC2UTF8 could allocate
     if (check) for (int i=0; i<longestBound; ++i) {
       const SEXP l=lp[i & lowMask], u=up[i & uppMask];
-      if (l!=NA_STRING && u!=NA_STRING && l!=u && strcmp(CHAR(ENC2UTF8(l)), CHAR(ENC2UTF8(u)))>0)
-        error(_("Item %d of lower ('%s') is greater than item %d of upper ('%s')"), (i&lowMask)+1, CHAR(l), (i&uppMask)+1, CHAR(u));
+      if (l!=NA_STRING && u!=NA_STRING && l!=u) {
+        SEXP u8l = PROTECT(ENC2UTF8(l)), u8u = PROTECT(ENC2UTF8(u));
+        if (strcmp(CHAR(u8l), CHAR(u8u))>0)
+          error(_("Item %d of lower ('%s') is greater than item %d of upper ('%s')"), (i&lowMask)+1, CHAR(l), (i&uppMask)+1, CHAR(u));
+        UNPROTECT(2);
+      }
     }
     if (NAbounds) {
       for (int i=0; i<longest; ++i) {
         const SEXP elem=xp[i & xMask], l=lp[i & lowMask], u=up[i & uppMask];
+        SEXP u8elem = PROTECT(ENC2UTF8(elem)), u8l = PROTECT(ENC2UTF8(l)), u8u = PROTECT(ENC2UTF8(u));
         ansp[i] = elem==NA_STRING ? NA_LOGICAL : (l==NA_STRING || LCMP) && (u==NA_STRING || UCMP);
+        UNPROTECT(3);
       }
     } else {
       for (int i=0; i<longest; ++i) {
         const SEXP elem=xp[i & xMask], l=lp[i & lowMask], u=up[i & uppMask];
         if (elem==NA_STRING) { ansp[i] = NA_LOGICAL; continue; }
+        SEXP u8elem = PROTECT(ENC2UTF8(elem)), u8l = PROTECT(ENC2UTF8(l)), u8u = PROTECT(ENC2UTF8(u));
         const bool lok=(l!=NA_STRING), uok=(u!=NA_STRING);
         ansp[i] = (lok && uok) ? LCMP && UCMP : ((uok && !UCMP) || (lok && !LCMP)) ? FALSE : NA_LOGICAL;
+        UNPROTECT(3);
       }
     }
     if (verbose) Rprintf(_("between non-parallel processing of character took %8.3fs\n"), omp_get_wtime()-tic);
