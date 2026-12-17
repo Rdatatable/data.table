@@ -1822,7 +1822,7 @@ if (use.fork) {
 }
 old = setDTthreads(1L)
 options(datatable.verbose=TRUE)
-test(6010.025, frollapply(1:2, 1, copy), c(1L,2L), output="running on single CPU thread")
+test(6010.025, frollapply(1:2, 1, copy), c(1L,2L), output="runs single threaded")
 options(datatable.verbose=FALSE)
 test(6010.026, frollapply(1:2, 1, function(x) {warning("warn"); copy(x)}), c(1L,2L))
 test(6010.027, frollapply(1:2, 1, function(x) {warning("warn:", tail(x,1)); copy(x)}), c(1L,2L))
@@ -2343,10 +2343,54 @@ test(6101.08, names(frollapply(list(1:3), 2, list(a=function(x) x+1)$a, give.nam
 
 # FUN.VALUE memory optimization
 # 1025 to force fork threshold, up to 1024 disabled to single threaded
-test(6102.01, frollapply(1:1025, 5, mean), frollmean(1:1025, 5), notOutput = "frollapply uses FUN.VALUE to avoid extra unlist", options=c(datatable.verbose=TRUE))
-test(6102.02, frollapply(1:1025, 5, mean, FUN.VALUE = double(1)), frollmean(1:1025, 5), output = "frollapply uses FUN.VALUE to avoid extra unlist", options=c(datatable.verbose=TRUE))
+test(6102.01, frollapply(1:1025, 5, mean), frollmean(1:1025, 5), notOutput = "FUN.VALUE", options=c(datatable.verbose=TRUE))
+test(6102.02, frollapply(1:1025, 5, mean, FUN.VALUE = double(1)), frollmean(1:1025, 5), output = "FUN.VALUE", options=c(datatable.verbose=TRUE))
 # corner case 0 length input consistency
 test(6102.11, frollapply(integer(), 2, FUN=mean), integer(0))
 test(6102.12, frollapply(list(v1=integer(), v2=integer()), 2, FUN=mean), list(integer(0), integer(0)))
 test(6102.13, frollapply(integer(), 2, FUN=mean, FUN.VALUE=1.5), double(0))
 test(6102.14, frollapply(list(v1=integer(), v2=integer()), 2, FUN=mean, FUN.VALUE=1.5), list(double(0), double(0)))
+
+# mirai backend for frollapply
+has.mirai = requireNamespace("mirai", quietly = TRUE) && requireNamespace("mori", quietly = TRUE)
+has.fork = .Platform$OS.type!="windows"
+
+# mirai/fork/none parallel
+ans = frollmean(1:1025, 5)
+if (has.mirai) test(6103.01,
+  frollapply(1:1025, 5, mean),
+  ans,
+  output = "frollapply running on mirai",
+  notOutput = "fork",
+  options = c(datatable.verbose = TRUE, datatable.frollapply.backend = "mirai"))
+test(6103.02,
+  frollapply(1:1025, 5, mean),
+  ans,
+  output = if (!has.fork) {
+    if (has.mirai) "mirai and mori are installed and will be used instead"
+    else "mirai and mori are not installed, runs single threaded"
+  } else "frollapply running on fork",
+  options = c(datatable.verbose = TRUE, datatable.frollapply.backend = "fork"))
+test(6103.03,
+  frollapply(1:1025, 5, mean),
+  ans,
+  output = "frollapply runs single threaded",
+  notOutput = "fork",
+  options = c(datatable.verbose = TRUE, datatable.frollapply.backend = "none"))
+
+# mirai and FUN.VALUE
+if (has.mirai) test(6103.11,
+  frollapply(1:1025, 5, mean, FUN.VALUE = double(1)),
+  ans,
+  output = "shared vector",
+  options = c(datatable.verbose = TRUE, datatable.frollapply.backend = "mirai"))
+if (has.fork) test(6103.12,
+  frollapply(1:1025, 5, mean, FUN.VALUE = double(1)),
+  ans,
+  output = "shared vector",
+  options = c(datatable.verbose = TRUE, datatable.frollapply.backend = "fork"))
+test(6103.13,
+  frollapply(1:1025, 5, mean, FUN.VALUE = double(1)),
+  ans,
+  output = "shared vector",
+  options = c(datatable.verbose = TRUE, datatable.frollapply.backend = "none"))

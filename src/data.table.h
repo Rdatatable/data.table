@@ -394,6 +394,11 @@ R_xlen_t hash_lookup(const hashtab *, SEXP key, R_xlen_t ifnotfound);
 SEXP cbindlist(SEXP x, SEXP copyArg);
 SEXP copyCols(SEXP x, SEXP cols);
 
+// shmvec.c
+void shmvec_init(DllInfo *dll);
+SEXP shm_map(SEXP name, SEXP n, SEXP create);
+SEXP shm_set(SEXP x, SEXP i, SEXP v);
+
 // functions called from R level .Call/.External and registered in init.c
 // these now live here to pass -Wstrict-prototypes, #5477
 // all arguments must be SEXP since they are called from R level

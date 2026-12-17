@@ -15,7 +15,7 @@
   \item{N}{ Integer, non-negative, non-NA, rolling window size. This is the \emph{total} number of included values in aggregate function. In case of an adaptive rolling function window size has to be provided as a vector for each individual value of \code{X}. It supports vectorized input, then it needs to be a vector, or in case of an adaptive rolling a \code{list} of vectors. }
   \item{FUN}{ The function to be applied on subsets of \code{X}. }
   \item{\dots}{ Extra arguments passed to \code{FUN}. Note that argument names passed to \dots should not overlap with arguments of \code{frollapply}. }
-  \item{FUN.VALUE}{ Template object used for result type. Experimental, only `double(1)` supported as of now. Example value `double(1)` or `1.5`. Using it disables \code{simplify} argument. }
+  \item{FUN.VALUE}{ \code{typeof(FUN.VALUE)} will be used to allocate vector for the results of \code{FUN} computation. Experimental, only \code{double(1)} supported as of now. Example value \code{double(1)} or \code{1.5}. Using it disables \code{simplify} argument. }
   \item{by.column}{ Logical. When \code{TRUE} (default) then \code{X} of types list/data.frame/data.table is treated as vectorized input rather an object to apply rolling window on. Setting to \code{FALSE} allows rolling window to be applied on multiple variables, using data.frame, data.table or a list, as a whole. For details see \emph{\code{by.column} argument} section below. }
   \item{fill}{ An object; value to pad by for an incomplete window iteration. Defaults to \code{NA}. When \code{partial=TRUE} this argument is ignored. }
   \item{align}{ Character, specifying the "alignment" of the rolling window, defaulting to \code{"right"}. For details see \code{\link{froll}}. }
@@ -237,6 +237,15 @@ system.time(for (i in 1:1e4) x[["v1"]])
     Until September 2025 all the multithreaded code in data.table was using \emph{OpenMP}. It can be used only in C language and it has very low overhead. Unfortunately it could not be applied in \code{frollapply} because to evaluate UDF from C code one has to call R's C api that is not thread safe (can be run only from single threaded C code). Therefore \code{frollapply} uses \code{\link[parallel]{parallel-package}}, which is included in base R, to provide parallelism at the R language level. It uses \emph{fork} parallelism, which has low overhead as well (unless results of computation are big in size which is not an issue for rolling statistics). \emph{Fork} is not available on Windows OS. See \emph{caveats} section for limitations caused by using this optimization.
   }
 }
+\section{mirai parallel backend}{
+  Alternative parallel backend to existing fork-based parallelism.
+  It uses packages `mirai` and `mori` which are not automatically installed.
+  Those are runtime dependencies.
+  mirai works on every OS.
+  Enable with \code{options(datatable.frollapply.mirai = TRUE)}.
+  Be aware that input <= 1024 long is throttled to single thread.
+  Use \code{options(datatable.verbose = TRUE)} for extra information.
+}
 \note{
   Be aware that rolling functions operate on the physical order of input. If the intent is to roll values in a vector by a logical window, for example an hour, or a day, then one has to ensure that there are no gaps in the input, or use an adaptive rolling function to handle gaps, for which we provide helper function \code{\link{frolladapt}} to generate adaptive window size.
 }
@@ -271,6 +280,12 @@ x[, "flow" := frollapply(.(Sepal.Length, Sepal.Width), 2L, flow, by.column=FALSE
 f = function(x) coef(lm(v2 ~ v1, data=x))
 x = data.table(v1=rnorm(120), v2=rnorm(120))
 frollapply(x, 4, f, by.column=FALSE)
+
+if (requireNamespace("mirai", quietly=TRUE) && requireNamespace("mori", quietly=TRUE)) {
+  op = options(datatable.frollapply.backend = "mirai", datatable.verbose = TRUE)
+  str(frollapply(1:1025, 5, mean))
+  options(op)
+}
 }
 \seealso{
   \code{\link{froll}}, \code{\link{frolladapt}}, \code{\link{shift}}, \code{\link{data.table}}, \code{\link{setDTthreads}}
