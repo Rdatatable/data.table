@@ -73,6 +73,7 @@ if (exists("test.data.table", .GlobalEnv, inherits=FALSE)) {
   setfrev = data.table:::setfrev
   shallow = data.table:::shallow # until exported
   .shallow = data.table:::.shallow
+  startsWithAny = data.table:::startsWithAny
   stopf = data.table:::stopf
   test = data.table:::test
   uniqlengths = data.table:::uniqlengths
@@ -22044,3 +22045,61 @@ test(2391.02, names(fread(csv)), c("id~u8-index~0~csv","year~u16-partition{2024@
 # On R < 4.6, R_resizeVector allowed use-after-free due to stale past-the-end vector elements, #7973
 DT = data.table(g = c(1L, 2L, 3L, 2L, 2L), v = lapply(1:5, function(i) as.numeric(seq_len(100) + i)))
 test(2392, DT[, { gc(); .(n = length(v), s = sum(unlist(v))) }, by = g], data.table(g = INT(1, 2, 3), n = INT(1, 3, 1), s = c(5150, 16250, 5350)))
+
+# fastmean second-pass rounding correction, only visible with cancellation; optimize=1L disables GForce
+DT = data.table(g=1L, x=c(2^40, -2^40, 1, NA_real_))
+test(2393, identical(DT[, mean(x, na.rm=TRUE), by=g, verbose=TRUE]$V1, mean(DT$x, na.rm=TRUE)), TRUE,
+     output="Cfastmean", optimize=1L)
+
+# dogroups shouldn't grow when j returns one row per input row
+DT = data.table(g=rep(1:2, each=2L), x=1:4)
+test(2394, DT[, .(x), by=g, verbose=TRUE], DT, notOutput="dogroups: growing")
+
+# fread sampling jump landing inside a multiline quoted field
+txt = paste0(strrep("1,a\n", 500L), '1,"first\nsecond"\n', strrep("1,a\n", 4501L))
+test(2395, fread(text=txt, header=FALSE, nrows=0L, sep=","), data.table(V1=integer(), V2=character()))
+
+test(2396, fread(text="id|x\n123456789012345678901|1\n", sep="|")$id, "123456789012345678901")
+# 0x1.ddd4baa009303p+999 is the nearest double to 1e301
+test(2397, identical(fread(text="x\n1e301\n")$x, 0x1.ddd4baa009303p+999))
+test(2398, fread(text="x\n1.5\nrNaN\n", header=TRUE)$x, c("1.5", "rNaN"))
+test(2399, fread(text="x\ntrue\ntree\n", header=TRUE)$x, c("true", "tree"))
+
+# sep="\n" samples interior lines when nrows=0
+txt = paste0(strrep("1\n", 505L), "a\n", strrep("1\n", 4494L))
+test(2400, fread(text=txt, sep="\n", header=FALSE, nrows=0L)[[1L]], character())
+# line length sd uses n-1
+txt = strrep("1,a\n2,bbbbbbbbbbb\n", 1000L)
+test(2401, nrow(fread(text=txt, verbose=TRUE)), 2000L, output="sd=5[.]05 ")
+
+test(2402, frollsum(c(1, NA, 2), 1:3, adaptive=TRUE, has.nf=TRUE, na.rm=TRUE), c(1, 1, 3),
+     options=list(datatable.verbose=TRUE), output="frolladaptivesumFast", notOutput="re-running")
+
+# fsort on values differing only in the lowest bits
+x = 1 + c(0, 3, 2, 1) * .Machine$double.eps
+test(2403, identical(fsort(x, verbose=TRUE), sort(x)), TRUE, output="shift=0;")
+x = 1 + c(rep(c(1, 0), 110L), 2^18) * .Machine$double.eps
+test(2404, identical(fsort(x), sort(x)))
+test(2405, fsort(c(3, 1, 2), verbose=TRUE), c(1, 2, 3), output="to 0 by excluding")
+
+# foverlaps mult='first'/'last' on point intervals
+x = data.table(a=1L, b=1L)
+y = data.table(a=1L, b=1L, key="a,b")
+test(2406, foverlaps(x, y, type="equal", mult="first", which=TRUE), 1L)
+x = data.table(a=1:2, b=1:2, id=11:12)
+y = data.table(a=1:2, b=1:2, key="a,b")
+test(2407, foverlaps(x, y, type="equal", mult="last")$id, 11:12)
+x = data.table(a=1L, b=2L)
+y = data.table(a=c(1L, 4L), b=c(1L, 4L), key="a,b")
+test(2408, foverlaps(x, y, type="any", mult="last", which=TRUE), 1L)
+
+DT = data.table(v=1:3)
+test(2409, DT[c(0L, 3L, 4L), v, nomatch=NULL], 3L)
+
+# without rounding, -0 and 0 are different in bit pattern
+old_rounding = setNumericRounding(0L)
+test(2410, uniqlist(list(c(-0, 0))), 1:2)
+setNumericRounding(old_rounding)
+
+test(2411, allNA(c(NA_complex_, NA_complex_)))
+test(2412, startsWithAny("abc", c("z", "a", "b")), 2L)
