@@ -42,5 +42,23 @@ setnafill = function(x, type=c("const", "locf", "nocb"), fill=NA, nan=NA, cols=s
   }
   if (!is.numeric(limit) || length(limit) != 1L || is.na(limit) || limit < 0)
      stopf("limit must be a non-negative scalar numeric")
-  invisible(.Call(CnafillR, x, type, fill, nan_is_na(nan), TRUE, cols, as.double(floor(limit))))
+  .Call(CnafillR, x, type, fill, nan_is_na(nan), TRUE, cols, as.double(floor(limit)))
+  # columns were updated in place, so a key or index involving them may no longer be valid, #7982
+  if (is.data.table(x)) drop_stale_order_attrs(x, names(x)[colnamesInt(x, cols)])
+  invisible(x)
+}
+
+# drop or shorten a key and any secondary index that sorts by one of cols
+drop_stale_order_attrs = function(x, cols) {
+  k = key(x)
+  hit = k %chin% cols
+  if (length(k) && any(hit)) {
+    keylength = which.first(hit) - 1L # check if any key can be retained or not
+    setattr(x, "sorted", if (keylength > 0L) head(k, keylength) else NULL)
+  }
+  index = attr(x, "index", exact=TRUE)
+  if (!is.null(index)) for (nm in names(attributes(index))) {
+    if (any(strsplit(nm, "__", fixed=TRUE)[[1L]][-1L] %chin% cols)) setattr(index, nm, NULL)
+  }
+  invisible(x)
 }
