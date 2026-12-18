@@ -306,3 +306,11 @@ K = setkey(copy(DT), g)
 test(16.3, K[, sum(v), by=g, verbose=TRUE], data.table(g=1:3, V1=c(2L,4L,4L), key="g"), output="Finding groups using uniqlist on key")
 test(16.4, DT[, sum(v), by=g, verbose=TRUE], data.table(g=c(2L,1L,3L), V1=c(4L,2L,4L)), output="Finding groups using forderv")
 rm(DT, K)
+
+# evaluating j by group, .fill_grouped_SDenv() and .eval_grouped(), #852
+DT = data.table(g=c(1L,1L,2L), v=1:3)
+test(17.1, DT[, sum(v), by=g, verbose=TRUE], data.table(g=1:2, V1=c(3L,3L)), output="GForce TRUE")
+test(17.2, copy(DT)[, s := sum(v), by=g], data.table(g=c(1L,1L,2L), v=1:3, s=c(3L,3L,3L)))
+test(17.3, DT[, head(.SD, 2L), by=g], DT)
+test(17.4, DT[, .(v + 0L), by=g, verbose=TRUE], data.table(g=c(1L,1L,2L), V1=1:3), output="GForce FALSE")
+rm(DT)
