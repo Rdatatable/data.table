@@ -41,7 +41,7 @@ sourceImports = function(path=getwd(), quiet=FALSE) {
     return(invisible())
   }
   suppressWarnings(rm("getRversion", envir=.GlobalEnv)) # clean up from previous cc() because parseNamespaceFile() run getRversion() in NAMESPACE in .GlobalEnv
-  nsParsedImports = parseNamespaceFile(basename(path), "..")$imports # weird signature to this function
+  nsParsedImports = parseNamespaceFile(basename(path), dirname(normalizePath(path)))$imports # weird signature to this function # ".." changed absolute path to support frollapply+mirai which starts in tempdir
   if (!quiet && length(nsParsedImports)) cat(sprintf("Ensuring objects from %d import entries in NAMESPACE resolve correctly\n", length(nsParsedImports)))
   for (ii in seq_along(nsParsedImports)) {
     entry = nsParsedImports[[ii]]
@@ -54,8 +54,11 @@ sourceImports = function(path=getwd(), quiet=FALSE) {
   invisible()
 }
 
-cc = function(test=FALSE, clean=FALSE, debug=FALSE, omp=!debug, path=Sys.getenv("PROJ_PATH", unset=normalizePath(".")), CC="gcc", quiet=FALSE) {
-  stopifnot(is.character(CC), length(CC)==1L, !is.na(CC), nzchar(CC))
+cc = function(test=FALSE, clean=FALSE, debug=FALSE, omp=!debug, path=Sys.getenv("PROJ_PATH", unset=normalizePath(".")), CC="gcc", quiet=FALSE, build=TRUE) {
+  stopifnot(
+    is.character(CC), length(CC)==1L, !is.na(CC), nzchar(CC),
+    isTRUE(build) || isFALSE(build) # build=FALSE loads already compiled .so without compiling; used mirai workers from frollapply
+  )
   gc()
 
   xx = try(getDLLRegisteredRoutines("data_table",TRUE), silent=TRUE)
@@ -85,22 +88,28 @@ cc = function(test=FALSE, clean=FALSE, debug=FALSE, omp=!debug, path=Sys.getenv(
   }
 
   old = getwd()
+  if (is.null(old)) {
+    # mirai#677 working directory was deleted, e.g. a mirai child launched from the parent's tempdir() after it was removed; setwd(NULL) would error
+    old = tempdir()
+  }
   on.exit(setwd(old))
   setwd(file.path(path,"src"))
   if (!quiet) cat(getwd(),"\n")
-  if (clean) system("rm *.o *.so")
-  OMP = if (omp) "openmp" else "no-openmp"
-  R = file.path(R.home("bin"), "R")
-  if (debug) {
-    cmd = sprintf(R"(MAKEFLAGS='-j CC=%s PKG_CFLAGS=-f%s CFLAGS=-std=c11\ -O0\ -ggdb\ %s\ -pedantic' %s CMD SHLIB -d -o data_table.so *.c)", CC, OMP, W32, R)
-  } else {
-    cmd = sprintf(R"(MAKEFLAGS='-j CC=%s CFLAGS=-f%s\ -std=c11\ -O3\ -pipe\ -Wall\ -pedantic\ -Wstrict-prototypes\ -isystem\ %s\ %s\ -fno-common' %s CMD SHLIB -o data_table.so *.c)", CC, OMP, R.home("include"), W32, R)
-    # the -isystem suppresses strict-prototypes warnings from R's headers, #5477. Look at the output to see what -I is and pass the same path to -isystem.
-    # TODO add -Wextra too?
+  if (build) { # do not re-compile for child processes like mirai workers
+    if (clean) system("rm *.o *.so")
+    OMP = if (omp) "openmp" else "no-openmp"
+    R = file.path(R.home("bin"), "R")
+    if (debug) {
+      cmd = sprintf(R"(MAKEFLAGS='-j CC=%s PKG_CFLAGS=-f%s CFLAGS=-std=c11\ -O0\ -ggdb\ %s\ -pedantic' %s CMD SHLIB -d -o data_table.so *.c)", CC, OMP, W32, R)
+    } else {
+      cmd = sprintf(R"(MAKEFLAGS='-j CC=%s CFLAGS=-f%s\ -std=c11\ -O3\ -pipe\ -Wall\ -pedantic\ -Wstrict-prototypes\ -isystem\ %s\ %s\ -fno-common' %s CMD SHLIB -o data_table.so *.c)", CC, OMP, R.home("include"), W32, R)
+      # the -isystem suppresses strict-prototypes warnings from R's headers, #5477. Look at the output to see what -I is and pass the same path to -isystem.
+      # TODO add -Wextra too?
+    }
+    cat(sprintf("Running command:\n%s\n", cmd))
+    ret = system(cmd, ignore.stdout=quiet)
+    if (ret) return()
   }
-  cat(sprintf("Running command:\n%s\n", cmd))
-  ret = system(cmd, ignore.stdout=quiet)
-  if (ret) return()
   # clang -Weverything includes -pedantic and issues many more warnings than gcc
   # system("R CMD SHLIB -o data_table.so *.c")
   for (obj in ls(.GlobalEnv)) {
@@ -121,9 +130,23 @@ cc = function(test=FALSE, clean=FALSE, debug=FALSE, omp=!debug, path=Sys.getenv(
   if (base::getRversion()<"4.0.0") rm(list=c("rbind.data.table", "cbind.data.table"), envir=.GlobalEnv) # 3968 follow up
   .GlobalEnv$testDir = function(x) file.path(path,"inst/tests",x)
   .onLoad()
+  # passed to mirai workers auto-cc()
+  if (requireNamespace("mirai", quietly=TRUE) && requireNamespace("mori", quietly=TRUE)) {
+    Sys.setenv(
+      # tells cc.R it runs in a child of a cc() session so it then calls cc(build=FALSE)
+      R_DATATABLE_CC = normalizePath(path),
+      # reads cc.R at startup (instead of ~/.Rprofile) before any mirai task is received
+      R_PROFILE_USER = normalizePath(file.path(path, ".dev", "cc.R")),
+      # inherit libPaths from parent, needed in ~/.Rprofile sets libPaths
+      R_LIBS = paste(.libPaths(), collapse=.Platform$path.sep)
+    )
+  }
   if (isTRUE(test)) test.data.table() else if (is.character(test)) test.data.table(script=test)
   gc()
   invisible()
 }
 
 dd = function(omp=FALSE)cc(test=FALSE,debug=TRUE,omp=omp,clean=TRUE)
+
+# for a mirai workers it automatically runs cc() without recompiling
+if (sys.nframe() == 0L && nzchar(Sys.getenv("R_DATATABLE_CC"))) try(cc(path=Sys.getenv("R_DATATABLE_CC"), build=FALSE, quiet=TRUE))

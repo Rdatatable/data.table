@@ -237,14 +237,12 @@ system.time(for (i in 1:1e4) x[["v1"]])
     Until September 2025 all the multithreaded code in data.table was using \emph{OpenMP}. It can be used only in C language and it has very low overhead. Unfortunately it could not be applied in \code{frollapply} because to evaluate UDF from C code one has to call R's C api that is not thread safe (can be run only from single threaded C code). Therefore \code{frollapply} uses \code{\link[parallel]{parallel-package}}, which is included in base R, to provide parallelism at the R language level. It uses \emph{fork} parallelism, which has low overhead as well (unless results of computation are big in size which is not an issue for rolling statistics). \emph{Fork} is not available on Windows OS. See \emph{caveats} section for limitations caused by using this optimization.
   }
 }
-\section{mirai parallel backend}{
-  Alternative parallel backend to existing fork-based parallelism.
-  It uses packages `mirai` and `mori` which are not automatically installed.
-  Those are runtime dependencies.
-  mirai works on every OS.
-  Enable with \code{options(datatable.frollapply.mirai = TRUE)}.
-  Be aware that input <= 1024 long is throttled to single thread.
-  Use \code{options(datatable.verbose = TRUE)} for extra information.
+\section{Parallel backends}{
+  Function has two parallel backends. Default backend is fork-based, which uses base R \code{parallel} package. Alternative backend is \code{mirai} that requires \code{mirai} and \code{mori} packages, those are not automatically installed. If fork backend is not available and mirai and mori are installed, then mirai backend is automatically picked instead of fork. To force use mirai backend even when fork is available use \code{options(datatable.frollapply.backend = "mirai")}. To disable parallelism use  \code{options(datatable.frollapply.backend = "none")} or simply \code{setDTthreads(1)} which disables multithreading for all data.table operations, not just \code{frollapply}. Be aware that input <= 1024 long is throttled to single threaded processing. Use \code{options(datatable.verbose = TRUE)} to see extra information on which backend is being used.
+}
+\section{Memory optimizations}{
+  On fork-based parallel backend input is shared across threads. When using \code{mirai} we also use \code{mori} package so input can be shared between workers (threads).
+  As for the output of \code{FUN} calculations we can optimize its memory using \code{FUN.VALUE} argument. It currently supports only \code{double(1)} type. Internally is implemented as shared memory vector (called \code{shmvec}) altrep class that workers writes directly into. It works for fork, mirai and also for single threaded processing. It can cut memory requirements drastically.
 }
 \note{
   Be aware that rolling functions operate on the physical order of input. If the intent is to roll values in a vector by a logical window, for example an hour, or a day, then one has to ensure that there are no gaps in the input, or use an adaptive rolling function to handle gaps, for which we provide helper function \code{\link{frolladapt}} to generate adaptive window size.
@@ -262,7 +260,7 @@ x = list(data1 = 1:10, data2 = 10:1)
 n = c(small = 3, big = 4)
 frollapply(x, n, sum, give.names=TRUE)
 
-## FUN.VALUE can speed up and force a type
+## FUN.VALUE can reduce memory footprint, speed up, and force a type
 class(frollapply(1:3, 2, sum))
 class(frollapply(1:3, 2, sum, FUN.VALUE = double(1L)))
 

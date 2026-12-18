@@ -471,7 +471,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
           for (th in seq_len(ths)) {
             jobs[[th]] = mirai::mirai({
               # check if nocov required here
-              data.table::setDTthreads(1L)       ## disable nested parallelism
+              setDTthreads(1L)       ## disable nested parallelism
               if (is.null(out_type)) { ## FUN.VALUE missing or NULL
                 lapply(
                   ii_th,          ## loops over indexes for that thread
@@ -482,13 +482,13 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
                 )
               } else {
                 # equivalent of thisans[ii_th] = vapply(ii_th, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
-                data.table:::.eval_into_shmvec(thisans, ii_th, tightFUN, FUN.VALUE, cpy(w), thisx, thisn)
+                .eval_into_shmvec(thisans, ii_th, tightFUN, FUN.VALUE, cpy(w), thisx, thisn)
               }
             },
             ii_th = ii[[th]], w = w, ## this copy happens once per worker, ii is all indexes for this worker
             thisx = thisx0, thisn = thisn0, ## mori::share is created early as those symbols must live at least till mirai results are collected, unlike creation passed as argument directly here
             out_type = out_type, FUN.VALUE = FUN.VALUE, thisans = thisans, # memory optimizations via FUN.VALUE
-            .args = list(tightFUN = tightFUN, cpy = cpy),
+            .args = list(tightFUN = tightFUN, cpy = cpy, setDTthreads = setDTthreads, .eval_into_shmvec = .eval_into_shmvec),
             .compute = .compute) ## datatable.frollapply.compute.PID
           }
         } else {
@@ -558,7 +558,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
               lapply(ansi, FUN = tightFUN, dest = cpy(w), src = thisx, n = thisn)
             } else {
               # equivalent of thisans[ansi] = vapply(ansi, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
-              data.table:::.eval_into_shmvec(thisans, ii_th = ansi, tightFUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), thisx = thisx, thisn = thisn)
+              .eval_into_shmvec(thisans, ii_th = ansi, tightFUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), thisx = thisx, thisn = thisn)
               invisible(0L)
             },
             error = function(e) h$err = conditionMessage(e)
