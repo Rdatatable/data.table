@@ -546,10 +546,10 @@ class(.cedta_fallback) = "dt_query_helper"
 .check_args = function(mult, roll, rollends, nomatch, which, with, showProgress, missing_j) {
   if (!mult %chin% c("first", "last", "all", "error")) stopf("mult argument can only be 'first', 'last', 'all' or 'error'")
   if (length(roll)!=1L || is.na(roll)) stopf("roll must be a single TRUE, FALSE, positive/negative integer/double including +Inf and -Inf or 'nearest'")
-  if (is.character(roll)) {
-    if (roll!="nearest") stopf("roll is '%s' (type character). Only valid character value is 'nearest'.", roll)
-  } else {
+  if (!is.character(roll)) {
     roll = if (isTRUE(roll)) +Inf else as.double(roll)
+  } else if (roll != "nearest") {
+    stopf("roll is '%s' (type character). Only valid character value is 'nearest'.", roll)
   }
   force(rollends)
   if (!is.logical(rollends)) stopf("rollends must be a logical vector")
