@@ -57,7 +57,7 @@ sourceImports = function(path=getwd(), quiet=FALSE) {
 cc = function(test=FALSE, clean=FALSE, debug=FALSE, omp=!debug, path=Sys.getenv("PROJ_PATH", unset=normalizePath(".")), CC="gcc", quiet=FALSE, build=TRUE) {
   stopifnot(
     is.character(CC), length(CC)==1L, !is.na(CC), nzchar(CC),
-    isTRUE(build) || isFALSE(build) # build=FALSE loads already compiled .so without compiling; used mirai workers from frollapply
+    isTRUE(build) || isFALSE(build) # build=FALSE loads already compiled .so without re-compiling. It is used by mirai workers in frollapply
   )
   gc()
 
@@ -89,7 +89,7 @@ cc = function(test=FALSE, clean=FALSE, debug=FALSE, omp=!debug, path=Sys.getenv(
 
   old = getwd()
   if (is.null(old)) {
-    # mirai#677 working directory was deleted, e.g. a mirai child launched from the parent's tempdir() after it was removed; setwd(NULL) would error
+    # setwd(NULL) would error: mirai#677 working directory was deleted, e.g. a mirai child launched from the parent's tempdir() after it was removed.
     old = tempdir()
   }
   on.exit(setwd(old))
@@ -131,7 +131,7 @@ cc = function(test=FALSE, clean=FALSE, debug=FALSE, omp=!debug, path=Sys.getenv(
   .GlobalEnv$testDir = function(x) file.path(path,"inst/tests",x)
   .onLoad()
   # passed to mirai workers auto-cc()
-  if (requireNamespace("mirai", quietly=TRUE) && requireNamespace("mori", quietly=TRUE)) {
+  if (build && requireNamespace("mirai", quietly=TRUE) && requireNamespace("mori", quietly=TRUE)) {
     Sys.setenv(
       # tells cc.R it runs in a child of a cc() session so it then calls cc(build=FALSE)
       R_DATATABLE_CC = normalizePath(path),
