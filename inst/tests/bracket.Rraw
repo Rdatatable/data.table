@@ -201,3 +201,10 @@ test(4.5, DT[!c(TRUE, FALSE, TRUE),], DT[2L])
 test(4.6, DT[list(data.frame(b="y")), on="b",], DT[2L])
 test(4.7, DT[factor("z"), on="b",], DT[3L])
 rm(DT)
+
+DT = data.table(a=c(3L,1L,2L), b=4:6)
+test(5.1, DT[order(a), b, verbose=TRUE], c(5L,6L,4L), output="forder")
+x = 2L
+test(5.2, DT[, ..x], DT[, 2L])
+test(5.3, DT[, a + ..x], c(5L,3L,4L))
+rm(DT, x)
