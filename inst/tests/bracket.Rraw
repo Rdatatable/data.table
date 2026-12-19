@@ -229,3 +229,11 @@ DT = data.table(a=1:3, b=4:6)
 test(8.1, DT[, ..nosuchcol], error="Variable 'nosuchcol' is not found in calling scope. Looking in calling scope because you used the .. prefix")
 cols = c("b", "a")
 test(8.2, DT[, ..cols], DT[, .(b, a)])
+
+# column selection with with=FALSE, .select_with_false(), #852
+DT = data.table(a=1:3, b=4:6)
+test(9.1, DT[, !"zz", with=FALSE], DT, warning="column not removed because not found: [zz]")
+# with a join, the selected columns continue to the subsetting of x and i together
+test(9.2, DT[.(2L), on="a", c("b", "a"), with=FALSE], data.table(b=5L, a=2L))
+test(9.3, DT[.(2L), on="a", c("b", "i.V1"), with=FALSE], data.table(b=5L, i.V1=2L))
+rm(DT)
