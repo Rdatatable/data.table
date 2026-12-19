@@ -22044,3 +22044,13 @@ test(2391.02, names(fread(csv)), c("id~u8-index~0~csv","year~u16-partition{2024@
 # On R < 4.6, R_resizeVector allowed use-after-free due to stale past-the-end vector elements, #7973
 DT = data.table(g = c(1L, 2L, 3L, 2L, 2L), v = lapply(1:5, function(i) as.numeric(seq_len(100) + i)))
 test(2392, DT[, { gc(); .(n = length(v), s = sum(unlist(v))) }, by = g], data.table(g = INT(1, 2, 3), n = INT(1, 3, 1), s = c(5150, 16250, 5350)))
+
+# fwrite with integer POSIXct, #3535
+DT = data.table(x = seq(as.POSIXct('1970-01-01', tz='UTC'), by='1 sec', length.out=3L))
+test(2393.1, capture.output(fwrite(DT)), c("x", "1970-01-01T00:00:00Z", "1970-01-01T00:00:01Z", "1970-01-01T00:00:02Z"))
+DT = data.table(x=.POSIXct(c(1700000000L, NA, -1L), tz="UTC"))
+DT2 = data.table(x=.POSIXct(c(1700000000, NA, -1), tz="UTC"))
+test(2393.2, capture.output(fwrite(DT)), capture.output(fwrite(DT2)))
+test(2393.3, capture.output(fwrite(DT, dateTimeAs="squash")), capture.output(fwrite(DT2, dateTimeAs="squash")))
+test(2393.4, capture.output(fwrite(DT, dateTimeAs="epoch")), c("x", "1700000000", "", "-1"))
+rm(DT, DT2)
