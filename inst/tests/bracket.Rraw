@@ -237,3 +237,10 @@ test(9.1, DT[, !"zz", with=FALSE], DT, warning="column not removed because not f
 test(9.2, DT[.(2L), on="a", c("b", "a"), with=FALSE], data.table(b=5L, a=2L))
 test(9.3, DT[.(2L), on="a", c("b", "i.V1"), with=FALSE], data.table(b=5L, i.V1=2L))
 rm(DT)
+
+# analysis of by=, .analyze_by(), #852
+DT = data.table(a=1:4, b=c(1L,1L,2L,2L), v=c(10,20,30,40))
+test(10.1, DT[a > 1L, sum(v), by=b], data.table(b=1:2, V1=c(20,70)))
+test(10.2, DT[a > 1L, sum(v), by=.(bb = b * 10L)], data.table(bb=c(10L,20L), V1=c(20,70)))
+test(10.3, DT[a > 1L, sum(v), by=.(k=c(1L, 2L, 2L))], data.table(k=1:2, V1=c(20,70)))
+rm(DT)
