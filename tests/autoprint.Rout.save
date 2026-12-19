@@ -1,6 +1,6 @@
 
-R Under development (unstable) (2024-12-01 r87412) -- "Unsuffered Consequences"
-Copyright (C) 2024 The R Foundation for Statistical Computing
+R Under development (unstable) (2026-12-15 r91103) -- "Unsuffered Consequences"
+Copyright (C) 2026 The R Foundation for Statistical Computing
 Platform: x86_64-pc-linux-gnu
 
 R is free software and comes with ABSOLUTELY NO WARRANTY.
@@ -17,6 +17,7 @@ Type 'q()' to quit R.
 
 > # TODO(#7453): re-enable warn.conflicts
 > require(data.table, warn.conflicts=FALSE)
+Loading required package: data.table
 > # Tests the suppression of := output
 > # Since this tests autoprinting at the console, it needs to use the .Rout.save mechanism in R CMD check
 > DT = data.table(a=1:2)                # Should print at console?
@@ -161,14 +162,14 @@ NULL
 +     "DT = data.table(a = 1)",
 +     "DT[,a:=1]"                       # no
 +   ), f)
-+   source(f, local = TRUE, echo = TRUE)
++   source(f, local = TRUE, echo = TRUE, keep.source = TRUE)
 + })
 
 > library(data.table)
 
 > DT = data.table(a = 1)
 
-> DT[, `:=`(a, 1)]
+> DT[,a:=1]
 > 
 > # child class of data.table doesn't induce unintended print, #3029
 > dt = data.table(x = 1)
@@ -196,4 +197,4 @@ NULL
 > 
 > proc.time()
    user  system elapsed 
-  0.182   0.056   0.246 
+  0.196   0.055   0.235 
