@@ -22044,3 +22044,68 @@ test(2391.02, names(fread(csv)), c("id~u8-index~0~csv","year~u16-partition{2024@
 # On R < 4.6, R_resizeVector allowed use-after-free due to stale past-the-end vector elements, #7973
 DT = data.table(g = c(1L, 2L, 3L, 2L, 2L), v = lapply(1:5, function(i) as.numeric(seq_len(100) + i)))
 test(2392, DT[, { gc(); .(n = length(v), s = sum(unlist(v))) }, by = g], data.table(g = INT(1, 2, 3), n = INT(1, 3, 1), s = c(5150, 16250, 5350)))
+
+# uniqlist() may see multiple groups in a character vector containing identical but mixed-encoding strings, #7969
+# Requires two different non-UTF-8 encodings, whereas with a UTF-8 locale, R is quick to produce CE_UTF8 instead of CE_NATIVE strings.
+# On a UTF-8 system, reproducing this would require C Rf_mkChar() instead of enc2native().
+if (!l10n_info()$`UTF-8` && utf8_check(c("\uf8\ue4\ufc"))) {
+  # the CE_UTF8 equivalent must not remain in the CHARSXP cache for long
+  s1 = enc2native(paste0("f\u{f8}\u{f8}", "\u{e4}r", "q\u{fc}\u{fc}"))
+  s2 = iconv(s1, to="latin1")
+  l = list(c("hello", rep(c(s1, s1, s2, s2), times = 2000), "bye"))
+  test(2393.11, local({ on.exit(gctorture(FALSE)); gctorture2(15, 0); uniqlist(l) }), INT(1, 2, 8002))
+  s1 = enc2native(paste0("\u{f8}\u{f8}", "b\u{e4}", "\u{fc}\u{fc}x"))
+  s2 = iconv(s1, to="latin1")
+  l = list(c("hello", rep(c(s1, s1, s2, s2), times = 2000), "bye"))
+  test(2393.1105, local({ on.exit(gctorture(FALSE)); gctorture2(15, 0); uniqlist(l[c(1,1)]) }), INT(1, 2, 8002))
+  rm(s1, s2, l)
+}
+# provide coverage
+s1 = "f\u{f8}\u{f8}"
+s2 = iconv(s1, from="UTF-8", to="latin1")
+l = list(c("hello", rep(c(s1, s1, s2, s2, "baz"), times = 500), "bye"))
+ans = cumsum(c(1L, rep(c(1L, 4L), length.out = 1001)))
+test(2393.111, uniqlist(l), ans)
+test(2393.112, uniqlist(l[c(1,1)]), ans)
+test(2393.113, uniqlist(l, seq_along(l[[1]])), ans)
+rm(s1, s2, l, ans)
+
+# multi-column uniqlist() may see multiple groups in a single non-UTF-8 string group, #7969
+s1 = iconv(paste0("b\u{e4}z", "q\u{fc}\u{fc}x"), from = "UTF-8", to = "latin1")
+l = list(rep(s1, times = 2500))
+test(2393.12, local({ on.exit(gctorture(FALSE)); gctorture2(25); uniqlist(l[c(1, 1)]) }), 1L)
+rm(s1, l)
+
+# rleid() ignored marked encodings, #7969
+s1 = "f\u{f8}\u{f8}b\u{e4}r"
+s2 = iconv(s1, from="UTF-8", to="latin1")
+x = list(c("hello", s1, s2, "bye"))
+test(2393.21, rleidv(x), INT(1, 2, 2, 3))
+test(2393.22, rleidv(x[c(1,1)]), INT(1, 2, 2, 3))
+rm(s1)
+# nestedid(), bmerge() did not protect ENC2UTF8() result, #7969
+s2 = iconv(paste0("f\u{f8}\u{f8}b\u{e4}r", "q\u{fc}\u{fc}x"), from="UTF-8", to="latin1")
+x = data.table(i = 1:150, s = c("hello", rep(s2, times = 148), "bye"))
+test(2393.3, local({ on.exit(gctorture(FALSE)); gctorture2(10, 1); nrow(x[x, on = .(i >= i, s == s)]) }), 11028L)
+rm(s2, x)
+
+# between() did not protect temporary ENC2UTF8() values, #7969
+s = iconv(paste0("f\u{f8}\u{f8}b\u{e4}r", strrep("a", 40960), letters), from="UTF-8", to="latin1")
+l = c(enc2utf8(s[1]),  sample(s[1:8],   1000, TRUE))
+x = c(enc2utf8(s[9]),  sample(s[9:16],  1000, TRUE))
+u = c(enc2utf8(s[17]), sample(s[17:24], 1000, TRUE))
+# crashed on Windows, also on sanitized builds on Linux
+test(2393.41, local({ on.exit(gctorture(FALSE)); gctorture2(11, 0, TRUE); all(between(x, l, u)) }))
+test(2393.42, local({ on.exit(gctorture(FALSE)); gctorture2(11, 0, TRUE); all(between(x, l, u, check = TRUE)) }))
+test(2393.43, local({ on.exit(gctorture(FALSE)); gctorture2(11, 0, TRUE); all(between(x, l, u, NAbounds = NA)) }))
+rm(s, l, x, u)
+
+# is.sorted() did not protect temporary ENC2UTF8() values, #7969
+s = iconv(sprintf("f\u{f8}\u{f8}b\u{e4}r%s%09d", strrep("a", 40960), 1:1000), from="UTF-8", to="latin1")
+s = c(s[1], enc2utf8(s[1]), s)
+gc(full = TRUE)
+l = list(s, s)
+test(2393.51,  local({ on.exit(gctorture(FALSE)); gctorture2(11, 0, TRUE); is.sorted(s) }))
+test(2393.511, local({ on.exit(gctorture(FALSE)); gctorture2(11, 0, TRUE); is.sorted(rev(s)) }), FALSE)
+test(2393.52,  local({ on.exit(gctorture(FALSE)); gctorture2(11, 0, TRUE); is.sorted(l) }))
+rm(l, s)

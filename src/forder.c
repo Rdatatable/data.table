@@ -1439,8 +1439,14 @@ SEXP issorted(SEXP x, SEXP by)
         if (xd[i]==xd[i-1]) {i++; continue;}
         if (xd[i]==NA_STRING) break;
         if (!need) need = NEED2UTF8(xd[i]);
-        if ((need ? strcmp(CHAR(ENC2UTF8(xd[i])), CHAR(ENC2UTF8(xd[i-1]))) :
-                    strcmp(CHAR(xd[i]), CHAR(xd[i-1]))) < 0) break;
+        if (need) {
+          SEXP u8cur = PROTECT(ENC2UTF8(xd[i])), u8prev = PROTECT(ENC2UTF8(xd[i-1]));
+          bool done = strcmp(CHAR(u8cur), CHAR(u8prev)) < 0;
+          UNPROTECT(2);
+          if (done) break;
+        } else {
+          if ((strcmp(CHAR(xd[i]), CHAR(xd[i-1]))) < 0) break;
+        }
         i++;
       }
     } break;
@@ -1503,9 +1509,9 @@ SEXP issorted(SEXP x, SEXP by)
         if (*p==NA_STRING) {
           ok = false; // previous value not NA (otherwise memcmp would have returned equal above) so can't be ordered
         } else {
-          ok = (NEED2UTF8(p[0]) || NEED2UTF8(p[-1]) ?  // TODO: provide user option to choose ascii-only mode
-                strcmp(CHAR(ENC2UTF8(p[0])), CHAR(ENC2UTF8(p[-1]))) :
-                strcmp(CHAR(p[0]), CHAR(p[-1]))) >= 0;
+          SEXP u8cur = PROTECT(ENC2UTF8(p[0])), u8prev = PROTECT(ENC2UTF8(p[-1]));
+          ok = strcmp(CHAR(u8cur), CHAR(u8prev)) >= 0;
+          UNPROTECT(2);
         }
       } break;
       default : // # nocov

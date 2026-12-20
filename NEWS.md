@@ -102,6 +102,8 @@
 
 24. By-group operations on R < 4.6.0 are now safer. Between 1.18.0 and 1.18.6.1, when `data.table` shrunk a temporary non-atomic per-group column (list, character, or expression), it left unprotected values past its end. If these values were garbage-collected, the column became unsafe to enlarge again, causing a crash or memory corruption. Thanks to @yk-tanigawa for the report and @aitap for the fix.
 
+25. By-group operations on keyed tables containing non-UTF-8 strings no longer produce spurious groups, [#7969](https://github.com/Rdatatable/data.table/issues/7969). Joins, `rleid`, `between`, and internal `is.sorted` now also handle non-UTF-8 and mixed encodings more robustly. Thanks to @raubreywhite for the report, @MichaelChirico for the review, and @aitap for the fix.
+
 ### Notes
 
 1. {data.table} now depends on R 3.5.0 (2018).
