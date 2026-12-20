@@ -111,7 +111,7 @@ mirror.packages <-
 function(pkgs,
          which = c("Depends", "Imports", "LinkingTo"),
          repos = getOption("repos"),
-         type = c("source", "mac.binary.big-sur-arm64", "win.binary"),
+         type = c("source", "mac.binary.big-sur-arm64", "mac.binary.sonoma-arm64", "win.binary"),
          repodir,
          except.repodir = repodir,
          except.priority = "base",
