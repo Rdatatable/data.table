@@ -22044,3 +22044,21 @@ test(2391.02, names(fread(csv)), c("id~u8-index~0~csv","year~u16-partition{2024@
 # On R < 4.6, R_resizeVector allowed use-after-free due to stale past-the-end vector elements, #7973
 DT = data.table(g = c(1L, 2L, 3L, 2L, 2L), v = lapply(1:5, function(i) as.numeric(seq_len(100) + i)))
 test(2392, DT[, { gc(); .(n = length(v), s = sum(unlist(v))) }, by = g], data.table(g = INT(1, 2, 3), n = INT(1, 3, 1), s = c(5150, 16250, 5350)))
+
+# setnafill() updates columns in place, so it must drop a key or index that sorts by a filled column, #7982
+DT = data.table(x = c(1, NA, 3, NA, 1))
+invisible(DT[x == 1])  # automatically creates an index on x
+setnafill(DT, "locf")
+test(2393.01, DT[x == 1], data.table(x = c(1, 1, 1)))
+test(2393.02, DT[x == 3], data.table(x = c(3, 3)))
+DT = data.table(x = c(NA, NA, 1, 2, 3), v = 1:5, key = "x")
+setnafill(DT, fill = 9, cols = "x")
+test(2393.03, key(DT), NULL)
+test(2393.04, DT[.(9), on = "x", v], 1:2)
+DT = data.table(a = c(1, 1, 2), b = c(NA, 2, 1), key = c("a", "b"))
+setnafill(DT, fill = 5, cols = "b")
+test(2393.05, key(DT), "a")
+DT = data.table(a = c(2, NA, 1), b = c(NA, 1, 2))
+setindex(DT, b); setindex(DT, a)
+setnafill(DT, fill = 0, cols = "a")
+test(2393.06, indices(DT), "b")
