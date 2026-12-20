@@ -65,6 +65,7 @@ writer_fun_t *funs[] = {
   &writeDateInt32,
   &writeDateFloat64,
   &writePOSIXct,
+  &writePOSIXctInt32,
   &writeNanotime,
   &writeString,
   &writeCategString,
@@ -128,6 +129,7 @@ static int32_t whichWriter(SEXP column) {
     if (dateTimeAs == DATETIMEAS_EPOCH)    return WF_Int32;
     if (INHERITS(column, char_ITime))      return WF_ITime;
     if (INHERITS(column, char_Date))       return WF_DateInt32;
+    if (INHERITS(column, char_POSIXct))    return WF_POSIXctInt32;
     return WF_Int32;
   case REALSXP:
     if (INHERITS(column, char_nanotime) 
