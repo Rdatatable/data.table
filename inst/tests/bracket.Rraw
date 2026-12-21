@@ -244,3 +244,23 @@ test(10.1, DT[a > 1L, sum(v), by=b], data.table(b=1:2, V1=c(20,70)))
 test(10.2, DT[a > 1L, sum(v), by=.(bb = b * 10L)], data.table(bb=c(10L,20L), V1=c(20,70)))
 test(10.3, DT[a > 1L, sum(v), by=.(k=c(1L, 2L, 2L))], data.table(k=1:2, V1=c(20,70)))
 rm(DT)
+
+# auto-naming of j's columns, .j_names(), #852
+DT = data.table(a=1:2, b=3:4)
+test(11.1, names(DT[, .N, by=a]), c("a", "N"))
+test(11.2, names(DT[, .(a, .N, s=sum(b)), by=b]), c("b", "a", "N", "s"))
+test(11.3, names(DT[, .SD]), c("a", "b"))
+test(11.4, names(DT[, {x = 1L; .(b, x)}, by=a]), c("a", "b", "x"))
+rm(DT)
+
+# columns used by j and .SD, .analyze_sd(), #852
+DT = data.table(a=1:2, b=3:4, c=5:6)
+# .SDcols=patterns() takes patterns from the calling scope of [ if it is a function there
+patterns = function(...) "c"
+test(12.01, DT[, lapply(.SD, sum), .SDcols=patterns("zzz")], data.table(c=11L))
+rm(patterns)
+cols = c("c", "a")
+test(12.02, DT[, lapply(.SD, sum), .SDcols=cols], data.table(c=11L, a=3L))
+test(12.03, DT[, lapply(.SD, sum), .SDcols=function(x) x[1L] > 2L], data.table(b=7L, c=11L))
+test(12.04, DT[, c(.N, lapply(.SD, sum)), by=a, .SDcols="b"], data.table(a=1:2, N=1L, b=3:4))
+rm(DT, cols)
