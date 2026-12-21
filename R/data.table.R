@@ -1798,6 +1798,144 @@ class(.analyze_sd) = "dt_query_helper"
 }
 class(.plan_assign) = "dt_query_helper"
 
+# map the columns j needs (q$ansvars) to columns of x and i:
+#   * q$xcols and, in a join, q$icols, with their positions in the result (q$xcolsAns, q$icolsAns)
+#   * x. and i. prefixes select the column of x or i explicitly (q$xdotcols)
+.resolve_ansvals = function(q) {
+  i = q$i
+  names_i = q$names_i
+  names_x = q$names_x
+  ansvars = q$ansvars
+  ansvals = q$ansvals
+  leftcols = q$leftcols
+  rightcols = q$rightcols
+  missingby = q$missingby
+  xdotprefix = q$xdotprefix
+  xdotcols = q$xdotcols
+  w = ansvals
+  if (length(rightcols) && missingby) {
+    w[ w %in% rightcols ] = NA
+  }
+  # patch for #1615. Allow 'x.' syntax. Only useful during join op when x's join col needs to be used.
+  # Note that I specifically have not implemented x[y, aa, on=c(aa="bb")] to refer to x's join column
+  # as well because x[i, col] == x[i][, col] will not be TRUE anymore..
+  if ( any(xdotprefixvals <- ansvars %chin% xdotprefix)) {
+    w[xdotprefixvals] = chmatch(ansvars[xdotprefixvals], xdotprefix)
+    xdotcols = TRUE
+  }
+  if (!any(wna <- is.na(w))) {
+    xcols = w
+    xcolsAns = seq_along(ansvars)
+    icols = icolsAns = integer()
+  } else {
+    if (!length(leftcols)) internal_error("column(s) not found: %s", brackify(ansvars[wna])) # nocov
+    xcols = w[!wna]
+    xcolsAns = which(!wna)
+    map = c(seq_along(i), leftcols)   # this map is to handle dups in leftcols, #3635
+    names(map) = c(names_i, names_x[rightcols])
+    w2 = map[ansvars[wna]]
+    if (any(w2na <- is.na(w2))) {
+      ivars = paste0("i.", names_i)   # ivars is only used in this branch
+      ivars[leftcols] = names_i[leftcols]
+      w2[w2na] = chmatch(ansvars[wna][w2na], ivars)
+      if (any(w2na <- is.na(w2))) {
+        ivars[leftcols] = paste0("i.",ivars[leftcols])
+        w2[w2na] = chmatch(ansvars[wna][w2na], ivars)
+        if (any(w2na <- is.na(w2))) internal_error("column(s) not found: %s", paste(ansvars[wna][w2na],sep=", ")) # nocov
+      }
+    }
+    icols = w2
+    icolsAns = which(wna)
+  }
+  q$xcols = xcols
+  q$xcolsAns = xcolsAns
+  q$icols = icols
+  q$icolsAns = icolsAns
+  q$xdotcols = xdotcols
+  invisible()
+}
+class(.resolve_ansvals) = "dt_query_helper"
+
+# no j, select all columns:
+#   * DT[i] returns via the early return protocol
+#   * X[Y] sets up the columns of x and i (prefixed i. where names clash)
+.select_all = function(q) {
+  x = q$x
+  i = q$i
+  names_x = q$names_x
+  names_i = q$names_i
+  irows = q$irows
+  leftcols = q$leftcols
+  rightcols = q$rightcols
+  # missingby was already checked above before dealing with i
+  if (!length(x)) return(.done(null.data.table()))
+  if (!length(leftcols)) {
+    # basic x[i] subset, #2951
+    if (is.null(irows)) return(.done(shallow(x)))   # e.g. DT[TRUE] (#3214); otherwise CsubsetDT would materialize a deep copy
+    else                return(.done(.Call(CsubsetDT, x, irows, seq_along(x))))
+  } else {
+    jisvars = names_i[-leftcols]
+    tt = jisvars %chin% names_x
+    if (length(tt)) jisvars[tt] = paste0("i.",jisvars[tt])
+    if (length(duprightcols <- rightcols[duplicated(rightcols)])) {
+      nx = c(names_x, names_x[duprightcols])
+      ansrightcols = chmatchdup(names_x[rightcols], nx) # indices into result namespace nx, #7641
+      nx = make.unique(nx)
+    } else {
+      nx = names_x
+      ansrightcols = rightcols
+    }
+    ansvars = make.unique(c(nx, jisvars))
+    icols = c(leftcols, seq_along(i)[-leftcols])
+    icolsAns = c(ansrightcols, seq.int(length(nx)+1L, length.out=ncol(i)-length(unique(leftcols))))
+    xcols = xcolsAns = seq_along(x)[-rightcols]
+  }
+  ansvals = chmatch(ansvars, nx)
+  q$ansvars = ansvars
+  q$ansvals = ansvals
+  q$icols = icols
+  q$icolsAns = icolsAns
+  q$xcols = xcols
+  q$xcolsAns = xcolsAns
+  invisible()
+}
+class(.select_all) = "dt_query_helper"
+
+# the j stage of [.data.table:
+#   * with=FALSE: select columns
+#   * analyze by=
+#   * find the columns j uses
+#   * plan :=
+#   * map the columns to x and i
+.analyze_j = function(q) {
+  if (is.data.frame(q$i)) {
+    q$idotprefix = paste0("i.", q$names_i)
+    q$xdotprefix = paste0("x.", q$names_x)
+  } else {
+    q$idotprefix = q$xdotprefix = character(0L)
+  }
+
+  # j was substituted before dealing with i so that := can set allow.cartesian=FALSE (#800) (used above in i logic)
+  if (is.null(q$jsub)) return(.done(NULL))
+
+  if (!q$with) {
+    if (.is_done(r <- .select_with_false(q))) return(r)
+  } else {   # with=TRUE and byjoin could be TRUE
+    if (q$byjoin || !q$missingby) .analyze_by(q)  # otherwise there is nothing to do: bynames and allbyvars stay NULL
+
+    jsub_names = .j_names(q$jsub)
+    q$jsub = jsub_names$jsub
+    q$jvnames = jsub_names$jvnames
+    .analyze_sd(q)
+
+    if (.is_done(r <- .plan_assign(q))) return(r)
+  }
+
+  if (length(q$ansvars)) .resolve_ansvals(q)
+  invisible()
+}
+class(.analyze_j) = "dt_query_helper"
+
 # rows of x covered by the groups: f__/len__ index o__ if x was reordered for grouping, and irows if i subset x
 .group_rows = function(f__, len__, o__, irows) {
   rows = vecseq(f__,len__,NULL)
@@ -2006,92 +2144,10 @@ class(.grouped_make_names) = "dt_query_helper"
   #   see e.g. #484, #495, #1744, #1965.
   non_sdvars = character(0L)
   if (missing_j) {
-    # missingby was already checked above before dealing with i
-    if (!length(x)) return(null.data.table())
-    if (!length(leftcols)) {
-      # basic x[i] subset, #2951
-      if (is.null(irows)) return(shallow(x))   # e.g. DT[TRUE] (#3214); otherwise CsubsetDT would materialize a deep copy
-      else                return(.Call(CsubsetDT, x, irows, seq_along(x)) )
-    } else {
-      jisvars = names_i[-leftcols]
-      tt = jisvars %chin% names_x
-      if (length(tt)) jisvars[tt] = paste0("i.",jisvars[tt])
-      if (length(duprightcols <- rightcols[duplicated(rightcols)])) {
-        nx = c(names_x, names_x[duprightcols])
-        ansrightcols = chmatchdup(names_x[rightcols], nx) # indices into result namespace nx, #7641
-        nx = make.unique(nx)
-      } else {
-        nx = names_x
-        ansrightcols = rightcols
-      }
-      ansvars = make.unique(c(nx, jisvars))
-      icols = c(leftcols, seq_along(i)[-leftcols])
-      icolsAns = c(ansrightcols, seq.int(length(nx)+1L, length.out=ncol(i)-length(unique(leftcols))))
-      xcols = xcolsAns = seq_along(x)[-rightcols]
-    }
-    ansvals = chmatch(ansvars, nx)
+    if (.is_done(r <- .select_all(q))) return(.done_value(r))
   } else {
-    if (is.data.frame(i)) {
-      idotprefix = paste0("i.", names_i)
-      xdotprefix = paste0("x.", names_x)
-    } else {
-      idotprefix = xdotprefix = character(0L)
-    }
-
-    # j was substituted before dealing with i so that := can set allow.cartesian=FALSE (#800) (used above in i logic)
-    if (is.null(jsub)) return(NULL)
-
-    if (!with) {
-      if (.is_done(r <- .select_with_false(q))) return(.done_value(r))
-    } else {   # with=TRUE and byjoin could be TRUE
-      if (byjoin || !missingby) .analyze_by(q)  # otherwise there is nothing to do: bynames and allbyvars stay NULL
-
-      jsub_names = .j_names(jsub)
-      jsub = jsub_names$jsub
-      jvnames = jsub_names$jvnames
-      .analyze_sd(q)
-
-      if (.is_done(r <- .plan_assign(q))) return(.done_value(r))
-    }
-
-    if (length(ansvars)) {
-      w = ansvals
-      if (length(rightcols) && missingby) {
-        w[ w %in% rightcols ] = NA
-      }
-      # patch for #1615. Allow 'x.' syntax. Only useful during join op when x's join col needs to be used.
-      # Note that I specifically have not implemented x[y, aa, on=c(aa="bb")] to refer to x's join column
-      # as well because x[i, col] == x[i][, col] will not be TRUE anymore..
-      if ( any(xdotprefixvals <- ansvars %chin% xdotprefix)) {
-        w[xdotprefixvals] = chmatch(ansvars[xdotprefixvals], xdotprefix)
-        xdotcols = TRUE
-      }
-      if (!any(wna <- is.na(w))) {
-        xcols = w
-        xcolsAns = seq_along(ansvars)
-        icols = icolsAns = integer()
-      } else {
-        if (!length(leftcols)) internal_error("column(s) not found: %s", brackify(ansvars[wna])) # nocov
-        xcols = w[!wna]
-        xcolsAns = which(!wna)
-        map = c(seq_along(i), leftcols)   # this map is to handle dups in leftcols, #3635
-        names(map) = c(names_i, names_x[rightcols])
-        w2 = map[ansvars[wna]]
-        if (any(w2na <- is.na(w2))) {
-          ivars = paste0("i.", names_i)   # ivars is only used in this branch
-          ivars[leftcols] = names_i[leftcols]
-          w2[w2na] = chmatch(ansvars[wna][w2na], ivars)
-          if (any(w2na <- is.na(w2))) {
-            ivars[leftcols] = paste0("i.",ivars[leftcols])
-            w2[w2na] = chmatch(ansvars[wna][w2na], ivars)
-            if (any(w2na <- is.na(w2))) internal_error("column(s) not found: %s", paste(ansvars[wna][w2na],sep=", ")) # nocov
-          }
-        }
-        icols = w2
-        icolsAns = which(wna)
-      }
-    }
-  }  # end of  if !missing_j
+    if (.is_done(r <- .analyze_j(q))) return(.done_value(r))
+  }
 
   SDenv = .new_SDenv(all.vars(jsub), names_x, callenv)
   # hash=TRUE (the default) does seem better as expected using e.g. test 645.  TO DO experiment with 'size' argument
