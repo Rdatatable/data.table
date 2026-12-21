@@ -22046,7 +22046,7 @@ DT = data.table(g = c(1L, 2L, 3L, 2L, 2L), v = lapply(1:5, function(i) as.numeri
 test(2392, DT[, { gc(); .(n = length(v), s = sum(unlist(v))) }, by = g], data.table(g = INT(1, 2, 3), n = INT(1, 3, 1), s = c(5150, 16250, 5350)))
 
 # fwrite() did not terminate gzip stream properly for 0-row tables, #7997
-fwrite(data.frame(x = numeric()), f<-tempfile(fileext=".csv.gz"), compress="gzip")
+fwrite(data.frame(x = numeric()), f<-tempfile(fileext=".csv.gz"), compress="gzip", eol="\n")
 # fread(), readLines() ignore the missing terminator; memDecompress hangs or raises an error
 test(2393, memDecompress(readBin(f, raw(), file.size(f)), "gzip"), charToRaw("x\n"))
 unlink(f)
