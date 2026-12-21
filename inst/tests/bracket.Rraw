@@ -286,3 +286,14 @@ test(14.3, X[Y, on=c(id="id", v="id")], data.table(id=c(3L,1L), v=c(3L,1L), i.v=
 test(14.4, X[2:3], X[c(2L,3L)])
 test(14.5, X[, NULL], NULL)
 rm(X, Y)
+
+# evaluating j without grouping, .eval_ungrouped(), #852
+DT = data.table(a=1:2, b=3:4)
+test(15.1, copy(DT)[, a := 1.5], data.table(a=1L, b=3:4), warning="truncated")
+DT2 = unserialize(serialize(DT, NULL))
+DT2[, b := NULL]
+test(15.2, DT2, data.table(a=1:2))
+# := without grouping, .assign_ungrouped(), #852: the RHS is handed over without an extra reference so it is not copied
+test(15.3, copy(DT)[, a := as.numeric(a), verbose=TRUE], data.table(a=c(1,2), b=3:4), output="Direct plonk.*no copy")
+test(15.4, copy(DT)[, c("a", "b") := list(NULL, 0L)], data.table(b=c(0L, 0L)))
+rm(DT)
