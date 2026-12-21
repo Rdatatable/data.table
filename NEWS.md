@@ -104,6 +104,8 @@
 
 25. When writing a zero-row table into a compressed file, `fwrite()` no longer forgets the `gzip` trailer, [#7997](https://github.com/Rdatatable/data.table/issues/7997). Thanks to @Auxes1s for the report and @aitap for the fix.
 
+26. Auto-printing of `data.table`s after by-reference mutation is properly suppressed on R-3.5, [#7099](https://github.com/Rdatatable/data.table/issues/7099). Thanks to @jangorecki for the report, @aitap for the diagnosis, and @skitsy24 and @prestonimus for the fix.
+
 ### Notes
 
 1. {data.table} now depends on R 3.5.0 (2018).
