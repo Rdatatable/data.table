@@ -13,14 +13,14 @@ variables:
   TZ: "UTC"  ## Setting TZ for all GLCI jobs to isolate them from timezone. We could have a new GLCI job to test under
              ## a non-UTC timezone, although, that's what we do routinely in dev.
   RUN_ALL_DATATABLE_TESTS: "yes"  ## run optional tests in CI
-  R_REL_VERSION:  "4.5" # only raise when RTOOLS for REL is available
-  R_REL_WIN_BIN:  "https://cloud.r-project.org/bin/windows/base/old/4.5.0/R-4.5.0-win.exe"
+  R_REL_VERSION:  "4.6"
+  R_REL_WIN_BIN:  "https://cloud.r-project.org/bin/windows/base/old/4.6.0/R-4.6.0-win.exe"
   R_DEV_VERSION:  "4.7"
   R_DEV_WIN_BIN:  "https://cloud.r-project.org/bin/windows/base/R-devel-win.exe"
-  R_OLD_VERSION:  "4.4"
-  R_OLD_WIN_BIN:  "https://cloud.r-project.org/bin/windows/base/old/4.4.3/R-4.4.3-win.exe"
-  R_REL_MAC_BIN:  "https://cloud.r-project.org/bin/macosx/big-sur-arm64/base/R-4.5.0-arm64.pkg"
-  R_OLD_MAC_BIN:  "https://cloud.r-project.org/bin/macosx/big-sur-arm64/base/R-4.4.3-arm64.pkg"
+  R_OLD_VERSION:  "4.5"
+  R_OLD_WIN_BIN:  "https://cloud.r-project.org/bin/windows/base/old/4.5.3/R-4.5.3-win.exe"
+  R_REL_MAC_BIN:  "https://cloud.r-project.org/bin/macosx/sonoma-arm64/base/R-4.6.0-arm64.pkg"
+  R_OLD_MAC_BIN:  "https://cloud.r-project.org/bin/macosx/big-sur-arm64/base/R-4.5.3-arm64.pkg"
 
 stages:
   - dependencies
@@ -53,7 +53,8 @@ mirror-packages:
     - mkdir -p bus/$CI_JOB_NAME/cran/src/contrib
     - Rscript -e 'mirror.packages(dcf.dependencies("DESCRIPTION", "all"), repos=Sys.getenv("CRAN_MIRROR"), repodir="bus/mirror-packages/cran")'
     - Rscript -e 'sapply(simplify=FALSE, setNames(nm=Sys.getenv(c("R_REL_VERSION","R_DEV_VERSION","R_OLD_VERSION"))), function(binary.ver) mirror.packages(type="win.binary", dcf.dependencies("DESCRIPTION", "all"), repos=Sys.getenv("CRAN_MIRROR"), repodir="bus/mirror-packages/cran", binary.ver=binary.ver))'
-    - Rscript -e 'sapply(simplify=FALSE, setNames(nm=Sys.getenv(c("R_REL_VERSION","R_OLD_VERSION"))), function(binary.ver) mirror.packages(type="mac.binary.big-sur-arm64", dcf.dependencies("DESCRIPTION", "all"), repos=Sys.getenv("CRAN_MIRROR"), repodir="bus/mirror-packages/cran", binary.ver=binary.ver))'
+    - Rscript -e 'sapply(simplify=FALSE, setNames(nm=Sys.getenv(c("R_OLD_VERSION"))), function(binary.ver) mirror.packages(type="mac.binary.big-sur-arm64", dcf.dependencies("DESCRIPTION", "all"), repos=Sys.getenv("CRAN_MIRROR"), repodir="bus/mirror-packages/cran", binary.ver=binary.ver))'
+    - Rscript -e 'sapply(simplify=FALSE, setNames(nm=Sys.getenv(c("R_REL_VERSION"))), function(binary.ver) mirror.packages(type="mac.binary.sonoma-arm64", dcf.dependencies("DESCRIPTION", "all"), repos=Sys.getenv("CRAN_MIRROR"), repodir="bus/mirror-packages/cran", binary.ver=binary.ver))'
   <<: *artifacts
 
 ## install deps alias
@@ -288,7 +289,7 @@ test-win-rel:
   <<: *test-win
   variables:
     R_BIN: "$R_REL_WIN_BIN"
-    RTOOLS_VERSION: "$R_REL_VERSION"
+    RTOOLS_VERSION: "$R_OLD_VERSION"
 
 ## R-devel on Windows
 # test and build binaries
@@ -296,7 +297,7 @@ test-win-dev:
   <<: *test-win
   variables:
     R_BIN: "$R_DEV_WIN_BIN"
-    RTOOLS_VERSION: "$R_REL_VERSION"
+    RTOOLS_VERSION: "$R_OLD_VERSION"
 
 ## R-oldrel on Windows
 # test and build binaries
@@ -334,7 +335,7 @@ test-win-old:
 ## R-release on MacOS
 test-mac-rel:
   <<: *test-mac
-  image: macos-14-xcode-15
+  image: macos-26-xcode-26
   variables:
     R_VERSION: "$R_REL_VERSION"
     R_BIN: "$R_REL_MAC_BIN"
@@ -342,7 +343,7 @@ test-mac-rel:
 ## R-oldrel on MacOS
 test-mac-old:
   <<: *test-mac
-  image: macos-14-xcode-15
+  image: macos-15-xcode-16
   variables:
     R_VERSION: "$R_OLD_VERSION"
     R_BIN: "$R_OLD_MAC_BIN"

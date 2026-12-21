@@ -75,8 +75,12 @@ SEXP gforce(SEXP env, SEXP jsub, SEXP o, SEXP f, SEXP l, SEXP irowsArg) {
     if (length(tt)==1 && INTEGER(tt)[0]!=maxgrpn) internal_error(__func__, "o's maxgrpn attribute mismatches recalculated maxgrpn"); // # nocov
   }
 
+  // Single-threaded, the batching below is pure overhead (#3330). Use one batch and, when all of g fits in uint16_t low,
+  // a single high bucket so that gather/gsum/gmean reduce to direct loops. With more groups keep nb/2: the small blocks
+  // of ans per high bucket stay in cache and are faster than one large block.
+  const bool single = getDTthreads(nrow, false)==1;
   int nb = nbit(ngrp-1);
-  bitshift = nb/2;    // /2 so that high and low can be uint16_t, and no limit (even for nb=4) to stress-test.
+  bitshift = single && nb<=16 ? nb : nb/2;    // /2 so that high and low can be uint16_t, and no limit (even for nb=4) to stress-test.
   // bitshift=MAX(nb-8,0); if (bitshift>16) bitshift=nb/2;     // TODO: when we have stress-test off mode, do this
   mask = (1<<bitshift)-1;
   highSize = ((ngrp-1)>>bitshift) + 1;
@@ -85,7 +89,7 @@ SEXP gforce(SEXP env, SEXP jsub, SEXP o, SEXP f, SEXP l, SEXP irowsArg) {
                                              // maybe better to malloc to avoid R's heap. This grp isn't global, so it doesn't need to be R_alloc
   const int *restrict fp = INTEGER_RO(f);
 
-  nBatch = MIN((nrow+1)/2, getDTthreads(nrow, true)*2);  // *2 to reduce last-thread-home. TODO: experiment. The higher this is though, the bigger is counts[]
+  nBatch = single ? 1 : MIN((nrow+1)/2, getDTthreads(nrow, true)*2);  // *2 to reduce last-thread-home. TODO: experiment. The higher this is though, the bigger is counts[]
   batchSize = MAX(1, (nrow-1)/nBatch);
   lastBatchSize = nrow - (nBatch-1)*batchSize;
   // We deliberate use, for example, 40 batches of just 14 rows, to stress-test tests. This strategy proved to be a good one as #3204 immediately came to light.
@@ -222,6 +226,32 @@ void *gather(SEXP x, bool *anyNA)
 {
   double started=wallclock();
   const bool verbose = GetVerbose();
+  if (nBatch==1 && highSize==1 && irowslen==-1) { // hot path for single threads and ngrp<=65536
+    // gather would be an identical copy of x, so return x itself after checking for NA (#3330). Callers only read gx.
+    switch (TYPEOF(x)) {
+    case LGLSXP: case INTSXP: {
+      const int *xp = INTEGER_RO(x);
+      for (int i=0; i<nrow; i++) if (xp[i]==NA_INTEGER) { *anyNA=true; break; }
+    } break;
+    case REALSXP: {
+      if (INHERITS(x, char_integer64)) {
+        const int64_t *xp = (const int64_t *)REAL_RO(x);
+        for (int i=0; i<nrow; i++) if (xp[i]==NA_INTEGER64) { *anyNA=true; break; }
+      } else {
+        const double *xp = REAL_RO(x);
+        for (int i=0; i<nrow; i++) if (ISNAN(xp[i])) { *anyNA=true; break; }
+      }
+    } break;
+    case CPLXSXP: {
+      const Rcomplex *xp = COMPLEX_RO(x);
+      for (int i=0; i<nrow; i++) if (ISNAN(xp[i].r) && ISNAN(xp[i].i)) { *anyNA=true; break; }
+    } break;
+    default : // # nocov
+      error(_("gather implemented for INTSXP, REALSXP, and CPLXSXP but not '%s'"), type2char(TYPEOF(x)));   // # nocov
+    }
+    if (verbose) { Rprintf(_("gather took %.3fs\n"), wallclock()-started); }
+    return (void *)DATAPTR_RO(x);
+  }
   switch (TYPEOF(x)) {
   case LGLSXP: case INTSXP: {
     const int *restrict thisx = INTEGER_RO(x);
@@ -595,8 +625,43 @@ SEXP gmean(SEXP x, SEXP narmArg)
   SEXP ans=R_NilValue;
   int protecti=0;
   switch(TYPEOF(x)) {
-  case LGLSXP: case INTSXP:
-    x = PROTECT(coerceVector(x, REALSXP)); protecti++;
+  case LGLSXP: case INTSXP: {
+    // accumulate the gathered ints into double directly; coerceVector(x, REALSXP) first would copy all of x (#3330)
+    const int *restrict gx = gather(x, &anyNA);
+    ans = PROTECT(allocVector(REALSXP, ngrp)); protecti++;
+    double *restrict ansp = REAL(ans);
+    memset(ansp, 0, ngrp*sizeof(double));
+    const bool count = narm && anyNA;
+    int *restrict nna_counts = count ? calloc(ngrp, sizeof(*nna_counts)) : NULL;
+    if (count && !nna_counts)
+      error(_("Unable to allocate %d * %zu bytes for non-NA counts in gmean na.rm=TRUE"), ngrp, sizeof(*nna_counts)); // # nocov
+    #pragma omp parallel for num_threads(getDTthreads(highSize, false))
+    for (int h=0; h<highSize; h++) {
+      double *restrict _ans = ansp + (h<<bitshift);
+      for (int b=0; b<nBatch; b++) {
+        const int pos = counts[ b*highSize + h ];
+        const int howMany = ((h==highSize-1) ? (b==nBatch-1?lastBatchSize:batchSize) : counts[ b*highSize + h + 1 ]) - pos;
+        const int *my_gx = gx + b*batchSize + pos;
+        const uint16_t *my_low = low + b*batchSize + pos;
+        if (!anyNA) {
+          for (int i=0; i<howMany; i++) _ans[my_low[i]] += my_gx[i];
+        } else {
+          for (int i=0; i<howMany; i++) {
+            const int elem = my_gx[i];
+            if (elem==NA_INTEGER) {
+              if (!narm) _ans[my_low[i]] = NA_REAL;  // and let NA propagate
+            } else {
+              _ans[my_low[i]] += elem;
+              if (count) nna_counts[(h<<bitshift) + my_low[i]]++;
+            }
+          }
+        }
+      }
+    }
+    #pragma omp parallel for num_threads(getDTthreads(ngrp, true))
+    for (int i=0; i<ngrp; i++) ansp[i] /= count ? nna_counts[i] : grpsize[i];
+    free(nna_counts);
+  } break;
   case REALSXP: {
     if (INHERITS(x, char_integer64)) {
       SEXP as = PROTECT(ScalarReal(1));
@@ -865,6 +930,12 @@ SEXP gmax(SEXP x, SEXP narm)
   return gminmax(x, narm, false);
 }
 
+// offset of group i's scratch space in gx for gmedian/gvarsd1: each thread reuses its own cache-hot buffer of maxgrpn,
+// unless nth*maxgrpn exceeds nrow due to a huge group; then each group gets its own buffer
+static inline size_t my_buffer(int i, bool pergroup) {
+  return pergroup ? ff[i]-1 : (size_t)omp_get_thread_num()*maxgrpn;
+}
+
 // gmedian, always returns numeric type (to avoid as.numeric() wrap..)
 SEXP gmedian(SEXP x, SEXP narmArg) {
   if (!IS_TRUE_OR_FALSE(narmArg))
@@ -878,12 +949,15 @@ SEXP gmedian(SEXP x, SEXP narmArg) {
   SEXP ans = PROTECT(allocVector(REALSXP, ngrp));
   double *ansd = REAL(ans);
   const bool nosubset = irowslen==-1;
+  const int nth = getDTthreads(nrow, true);
+  const bool pergroup = (int64_t)nth*maxgrpn > nrow;
   switch(TYPEOF(x)) {
   case REALSXP: {
-    double *subd = REAL(PROTECT(allocVector(REALSXP, maxgrpn))); // allocate once upfront and reuse
     const int64_t *xi64 = (const int64_t *)REAL_RO(x);
     const double  *xd = REAL_RO(x);
+    #pragma omp parallel for schedule(dynamic) num_threads(nth)
     for (int i=0; i<ngrp; ++i) {
+      double *subd = (double *)gx + my_buffer(i, pergroup); // quickselect works in place on this buffer
       int thisgrpsize = grpsize[i], nacount=0;
       for (int j=0; j<thisgrpsize; ++j) {
         int k = ff[i]+j-1;
@@ -897,9 +971,10 @@ SEXP gmedian(SEXP x, SEXP narmArg) {
     }}
     break;
   case LGLSXP: case INTSXP: {
-    int *subi = INTEGER(PROTECT(allocVector(INTSXP, maxgrpn)));
     const int *xi = INTEGER_RO(x);
+    #pragma omp parallel for schedule(dynamic) num_threads(nth)
     for (int i=0; i<ngrp; i++) {
+      int *subi = (int *)gx + my_buffer(i, pergroup);
       const int thisgrpsize = grpsize[i];
       int nacount=0;
       for (int j=0; j<thisgrpsize; ++j) {
@@ -916,7 +991,7 @@ SEXP gmedian(SEXP x, SEXP narmArg) {
   }
   if (!isInt64) copyMostAttrib(x, ans);
   // else the integer64 class needs to be dropped since double is always returned by gmedian
-  UNPROTECT(2);  // ans, subd|subi
+  UNPROTECT(1);
   return ans;
 }
 
@@ -1029,16 +1104,18 @@ static SEXP gvarsd1(SEXP x, SEXP narmArg, bool isSD)
     error(_("%s is not meaningful for factors."), isSD ? "sd" : "var");
   const int n = (irowslen == -1) ? length(x) : irowslen;
   if (nrow != n) error(_("nrow [%d] != length(x) [%d] in %s"), nrow, n, "gvar");
-  SEXP sub, ans = PROTECT(allocVector(REALSXP, ngrp));
+  SEXP ans = PROTECT(allocVector(REALSXP, ngrp));
   double *ansd = REAL(ans);
   const bool nosubset = irowslen==-1;
   const bool narm = LOGICAL(narmArg)[0];
+  const int nth = getDTthreads(nrow, true);
+  const bool pergroup = (int64_t)nth*maxgrpn > nrow;
   switch(TYPEOF(x)) {
   case LGLSXP: case INTSXP: {
-    sub = PROTECT(allocVector(INTSXP, maxgrpn)); // allocate once upfront
-    int *subd = INTEGER(sub);
     const int *xd = INTEGER_RO(x);
+    #pragma omp parallel for schedule(dynamic) num_threads(nth)
     for (int i=0; i<ngrp; ++i) {
+      int *subd = (int *)gx + my_buffer(i, pergroup);
       const int thisgrpsize = grpsize[i];
       if (thisgrpsize==1) {
         ansd[i] = NA_REAL;
@@ -1066,10 +1143,10 @@ static SEXP gvarsd1(SEXP x, SEXP narmArg, bool isSD)
     }}
     break;
   case REALSXP: {
-    sub = PROTECT(allocVector(REALSXP, maxgrpn)); // allocate once upfront
-    double *subd = REAL(sub);
     const double *xd = REAL_RO(x);
+    #pragma omp parallel for schedule(dynamic) num_threads(nth)
     for (int i=0; i<ngrp; ++i) {
+      double *subd = (double *)gx + my_buffer(i, pergroup);
       const int thisgrpsize = grpsize[i];
       if (thisgrpsize==1) {
         ansd[i] = NA_REAL;
@@ -1101,7 +1178,7 @@ static SEXP gvarsd1(SEXP x, SEXP narmArg, bool isSD)
             type2char(TYPEOF(x)), isSD?"sd (gsd)":"var (gvar)", isSD?"stats::sd(.)":"stats::var(.)");
   }
   // no copyMostAttrib(x, ans) since class (e.g. Date) unlikely applicable to sd/var
-  UNPROTECT(2); // ans,sub
+  UNPROTECT(1);
   return ans;
 }
 
