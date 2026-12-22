@@ -296,8 +296,8 @@ toprint_subset = function(x, cols_to_print) {
     x[, cols_to_print, drop=FALSE]
   }
 }
-# message for when trunc.cols=TRUE and some columns are not printed
-# no longer depends on brackify to allow width adjustments
+# message for when trunc.cols=TRUE and some columns are not printed #5034
+# no longer depends on brackify to allow width adjustments (brackify does not have a width argument nor a line break logic at the width) 
 trunc_cols_message = function(not_printed, abbs, class, col.names){
   n = length(not_printed)
   if (class && col.names != "none") classes = paste0(" ", tail(abbs, n)) else classes = ""
