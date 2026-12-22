@@ -482,7 +482,7 @@ void writePOSIXct(const void *col, int64_t row, char **pch)
 
 void writePOSIXctInt32(const void *col, int64_t row, char **pch) {
   int32_t x = ((const int32_t*)col)[row];
-  double d = x == INT32_MIN ? NAN : x;
+  double d = x == INT32_MIN ? (double)NAN : x;
   writePOSIXct(&d, 0, pch);
 }
 
