@@ -22048,7 +22048,7 @@ test(2392, DT[, { gc(); .(n = length(v), s = sum(unlist(v))) }, by = g], data.ta
 # fwrite() did not terminate gzip stream properly for 0-row tables, #7997
 if (haszlib()) {
   fwrite(data.frame(x = numeric()), f<-tempfile(fileext=".csv.gz"), compress="gzip", eol="\n")
-  # fread(), readLines() ignore the missing terminator; memDecompress hangs or raises an error
-  test(2393, memDecompress(readBin(f, raw(), file.size(f)), "gzip"), charToRaw("x\n"))
+  # gzip trailer: 3, 0, CRC32("x\n"), length("x\n")
+  test(2393, tail(readBin(f, raw(), file.size(f)), 10), as.raw(c(3, 0, 0x1f, 0x08, 0xea, 0x46, 2, 0, 0, 0)))
   unlink(f)
 }
