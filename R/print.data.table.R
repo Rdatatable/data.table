@@ -296,15 +296,32 @@ toprint_subset = function(x, cols_to_print) {
     x[, cols_to_print, drop=FALSE]
   }
 }
-# message for when trunc.cols=TRUE and some columns are not printed
+# message for when trunc.cols=TRUE and some columns are not printed #5034
+# no longer depends on brackify to allow width adjustments (brackify does not have a width argument nor a line break logic at the width) 
 trunc_cols_message = function(not_printed, abbs, class, col.names){
   n = length(not_printed)
   if (class && col.names != "none") classes = paste0(" ", tail(abbs, n)) else classes = ""
-  catf(
-    ngettext(n, "%d variable not shown: %s\n", "%d variables not shown: %s\n"),
-    n, brackify(paste0(not_printed, classes)),
-    domain=NA
-  )
+  items = paste0(not_printed, classes)
+  if (length(items) > 10L) items = c(items[1:10], "...")
+  items = paste0(items, c(rep(",", length(items) - 1L), "]"))
+  items[1L] = paste0("[", items[1L])
+  tmpl = ngettext(n, "%d variable not shown: %s\n", "%d variables not shown: %s\n")
+  prefix = sub(" ?\n$", "", sprintf(tmpl, n, ""))
+  width = getOption("width")
+  lines = character(0L)
+  cur = prefix
+  for (it in items) {
+    cand = paste(cur, it)
+    if (nchar(cand, "width") > width && cur != "  ") {  # avoids empty lines getting printed
+      lines = c(lines, cur)
+      cur = paste0("  ", it)
+    } else {
+      cur = cand
+    }
+  }
+  lines = c(lines, cur)
+  lines[1L] = trimws(substring(lines[1L], nchar(prefix) + 1L), "left")  # catf re-adds the prefix
+  catf(tmpl, n, paste(lines, collapse = "\n"), domain = NA)
 }
 
 # Maybe add a method for repr::repr_text.  See https://github.com/Rdatatable/data.table/issues/933#issuecomment-220237965
