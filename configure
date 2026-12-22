@@ -100,12 +100,8 @@ test_openmp_variant () {
     return 1
   fi
 
-  if ! "${R_HOME}"/bin/Rscript -e '
-dll <- paste0("test-omp", .Platform$dynlib.ext)
-dyn.load(dll)
-ans <- .C("test_openmp", ans = integer(1))$ans
-stopifnot(identical(ans, 3L))
-' >> config.log 2>&1; then
+  # TODO(R>=3.6): split the command line argument into multiple lines. Rscript < 3.6 does not handle multi-line arguments to -e.
+  if ! "${R_HOME}"/bin/Rscript -e 'dll <- paste0("test-omp", .Platform$dynlib.ext); dyn.load(dll); ans <- .C("test_openmp", ans = integer(1))$ans; stopifnot(identical(ans, 3L))' >> config.log 2>&1; then
     echo "no"
     return 1
   fi
