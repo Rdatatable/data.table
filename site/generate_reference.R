@@ -42,6 +42,7 @@ cat("Generating individual reference pages...\n")
 all_info = lapply(setNames(nm = rd_files), get_rd_info)
 topic_links = character()
 for (topic in all_info) topic_links[topic$aliases] = paste0('reference/', topic$name, '.html')
+help_links = setNames(topic_links, paste0('../help/', names(topic_links), '.html'))
 
 html_meta = xfun::yaml_load(readLines('site/_litedown.yml'))$output$html$meta
 # taken from knitr::pat_html() to match what Rd2HTML(Rhtml = TRUE) generates
@@ -124,11 +125,21 @@ for (rd_file in rd_files) {
 
   for (link in xml_find_all(html_root, '//a|//link')) {
     href = xml_attr(link, 'href')
-    if (!is.na(href))
-      if (startsWith(href, '../../')) # \link[package]{topic}
-        xml_attr(link, 'href') <- NULL
-      else if (!grepl('^https?://', href))
-        xml_attr(link, 'href') <- paste0('../', href)
+    if (is.na(href)) next
+
+    # Point local R help links to their generated website pages.
+    if (href == '00Index.html') {
+      href = 'manual.html'
+    } else if (startsWith(href, '../doc/')) {
+      href = sub('../doc/', 'articles/', href, fixed = TRUE)
+    } else if (href %in% names(help_links)) {
+      href = help_links[[href]]
+    }
+
+    if (startsWith(href, '../../')) # \link[package]{topic}
+      xml_attr(link, 'href') <- NULL
+    else if (!grepl('^https?://', href))
+      xml_attr(link, 'href') <- paste0('../', href)
   }
 
   write_html(html_root, out_file)
