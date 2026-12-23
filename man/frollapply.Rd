@@ -6,7 +6,7 @@
   Fast rolling user-defined function (\emph{UDF}) to calculate on a sliding window. Experimental. Please read, at least, \emph{caveats} section below. For "time-aware" (irregularly spaced time series) rolling function see \code{\link{frolladapt}}.
 }
 \usage{
-  frollapply(X, N, FUN, \dots, by.column=TRUE, fill=NA,
+  frollapply(X, N, FUN, \dots, FUN.VALUE = NULL, by.column=TRUE, fill=NA,
     align=c("right","left","center"), adaptive=FALSE, partial=FALSE,
     give.names=FALSE, simplify=TRUE, x, n)
 }
