@@ -77,7 +77,7 @@ static void *shmvec_dataptr(SEXP x, Rboolean w) { return PTR(x); }
 static const void *shmvec_dataptr_or_null(SEXP x) { return PTR(x); }
 static SEXP shmvec_state(SEXP x) { return CONS(R_ExternalPtrTag(R_altrep_data1(x)), ScalarReal(LEN(x))); }
 // this self references itself when asked for a copy, so it still remains writeable with `x[] <- ...`, but AFAIU chain of references have impact: `y = x; x[1] <- ...` does not change `y`, we avoid usage of `[<-` directly.
-static SEXP shmvec_duplicate(SEXP x, Rboolean deep) { return R_new_altrep(shmvec, R_altrep_data1(x), R_altrep_data2(x)); }
+//static SEXP shmvec_duplicate(SEXP x, Rboolean deep) { return R_new_altrep(shmvec, R_altrep_data1(x), R_altrep_data2(x)); }
 static SEXP shmvec_unserialize(SEXP c, SEXP s) { return shm_map(CAR(s), CDR(s), ScalarLogical(0)); }
 
 void shmvec_init(DllInfo *dll) { // called from R_init_data_table
@@ -87,5 +87,5 @@ void shmvec_init(DllInfo *dll) { // called from R_init_data_table
   R_set_altvec_Dataptr_or_null_method(shmvec, shmvec_dataptr_or_null);
   R_set_altrep_Serialized_state_method(shmvec, shmvec_state);
   R_set_altrep_Unserialize_method(shmvec, shmvec_unserialize);
-  R_set_altrep_Duplicate_method(shmvec, shmvec_duplicate);
+  //R_set_altrep_Duplicate_method(shmvec, shmvec_duplicate);
 }
