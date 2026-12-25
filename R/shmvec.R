@@ -10,6 +10,7 @@ shm_double = function(n) {
 
 # unsafe to call with random input
 # does not check i range - neither here, nor low level - for speed
+# see "validate index range" below for safety requirements
 shm_set = function(x, i, v) {
   stopifnot(length(v) == 1L || length(v) == length(i))
   #i = as.double(i) # keep integer, shm_set supports directly

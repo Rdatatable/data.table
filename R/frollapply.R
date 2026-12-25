@@ -127,8 +127,11 @@ fixselfref = function(x) {
 
 ## for users wanting to re-use mirai workers: daemons(4, .compute = data.table:::.frollapply_compute())
 .frollapply_compute = function() paste0("datatable.frollapply.compute.", Sys.getpid())
+.positron = function() { ## switch from fork to mirai if run in positron
+  identical(Sys.getenv("POSITRON"), "1")
+}
 
-# helper to wrap evaluation and saving to memory in single function
+## helper to wrap evaluation and saving to memory in single function. We don't just use `[<-` because that causes extra copy on R side.
 .eval_into_shmvec = function(thisans, ii_th, tightFUN, FUN.VALUE, dest, thisx, thisn) {
   # ii_th is memory index and wont be validate for NA or in-range, for performance reasons, caller of .eval_into_shmvec must be aware of that
   shm_set(thisans, ii_th, vapply(ii_th, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = dest, src = thisx, n = thisn))
@@ -340,49 +343,50 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
     warn.simplify = gettext("frollapply completed successfully but raised a warning when attempting to simplify results using our internal 'simplifylist' function. Be sure to provide 'fill' argument matching the type and shape of results returned by the your function. Use simplify=FALSE to obtain a list instead. If you believe your results could be automatically simplified please submit your use case as new issue in our issue tracker.\n%s")
   }
 
+  has.mirai = requireNamespace("mirai", quietly = TRUE) && requireNamespace("mori", quietly = TRUE)
   DTths0 = getDTthreads(FALSE)
   use.parallel = DTths0 > 1L
-  backend = getOption("datatable.frollapply.backend", "fork") # fork is default
-  if (backend=="fork" && .Platform$OS.type=="windows") {
-    if (requireNamespace("mirai", quietly = TRUE) && requireNamespace("mori", quietly = TRUE)) {
-      backend = "mirai"
-      if (verbose)
-        catf("frollapply backend set to fork not available on windows, mirai and mori are installed and will be used instead.")
+  backend = getOption("datatable.frollapply.backend") # fork will be default, after we ensure that explicitly set 'fork' is not nullified on positron.
+  if (is.null(backend)) {
+    ##  windows or positron
+    if (.Platform$OS.type=="windows" || .positron()) {
+      if (has.mirai) {
+        backend = "mirai"
+        if (verbose)
+          catf("frollapply parallel backend set mirai.")
+      } else {
+        backend = "none"
+        if (verbose)
+          catf("frollapply parallel backend not available on windows or positron, mirai and mori are not installed, run single threaded.")
+      }
     } else {
-      backend = "none"
-      if (verbose)
-        catf("frollapply backend set to fork not available on windows, mirai and mori are not installed, runs single threaded.")
+      backend = "fork" # default
     }
   }
   if (backend=="mirai") {
-    if (!requireNamespace("mirai", quietly = TRUE) || !requireNamespace("mori", quietly = TRUE))
+    if (!has.mirai)
       stopf("using 'datatable.frollapply.backend' set to 'mirai' requires mirai and mori packages to be installed")
     use.fork = FALSE
     use.mirai = use.parallel
-    use.parallel = use.parallel
   } else if (backend=="none") {
-    use.fork = FALSE
-    use.mirai = FALSE
-    use.parallel = FALSE
+    use.fork = use.mirai = use.parallel = FALSE
   } else if (backend=="fork") {
-    use.fork = use.parallel && .Platform$OS.type!="windows" # should never be false due branch above
-    use.mirai = use.parallel && !use.fork && requireNamespace("mirai", quietly = TRUE) && requireNamespace("mori", quietly = TRUE)
+    use.fork = use.parallel && .Platform$OS.type!="windows" # nullify fork on windows, keep on positron.
+    use.mirai = use.parallel && !use.fork && has.mirai
   } else {
     internal_error("frollapply backend not supported") # nocov
   }
+  if (verbose && !use.parallel)
+    catf("frollapply running on single CPU thread\n")
 
-  # if (verbose && !use.parallel)
-  #   catf("frollapply running on single CPU thread\n")
   ans = vector("list", nx*nn)
   ## vectorized x
-
   for (i in seq_len(nx)) {
-    #catf("i: %d\n", i)
     thisx = X[[i]]
     thislen = len[i]
     if (thislen) {
       if (use.parallel) {
-        # throttle
+        ## throttle threads, 1024 get 1th, 1025 get 2ths.
         DTths = getDTthreadsC(thislen, TRUE)
         use.parallel = DTths > 1L
         if (verbose) {
@@ -395,10 +399,9 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
     }
     ## vectorized n
     for (j in seq_len(nn)) {
-      #catf("j: %d\n", j)
       if (!thislen) {
         ans[[(i-1L)*nn+j]] = vector(
-          # FUN.VALUE support
+          ### FUN.VALUE support
           mode= if (is.null(out_type)) typeof(thisx) else out_type,
           length=0L)
         next
@@ -412,20 +415,18 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
       } else {
         tight0
       }
-      # shmvec
+      ## shmvec
       if (is.null(out_type)) {
         thisans = NULL
       } else {
         if (typeof(FUN.VALUE) == "double") {
           thisans = shm_double(thislen)
         } else if (typeof(FUN.VALUE) == "integer") {
-          #TODO
-          #thisans = shm_integer(thislen)
           stop("FUN.VALUE=int not yet implemented, use as.double() on your results if needed")
         } else {
           stop("unsupported FUN.VALUE type")
         }
-        # user can compare to their `address(frollapply())` to see if it matches, using verbose
+        # user can compare to their `address(frollapply(verbose=T))` to see if it matches.
         thisans_addr = address(thisans)
         if (verbose)
           catf("frollapply uses FUN.VALUE to pre-allocate shared vector shmvec %s\n", thisans_addr)
@@ -442,18 +443,17 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
           jobs = vector("integer", ths)
           for (th in seq_len(ths)) {
             jobs[th] = parallel::mcparallel({
-              #catf("%d\n", 4, "")
               # nocov start ## fork processes seem not to be tracked by codecov, at least when parallel not in suggests
-              setDTthreads(1L)       ## disable nested parallelism
+              setDTthreads(1L)         ## disable nested parallelism
               ii_th = ii[[th]]
               if (is.null(out_type)) { ## FUN.VALUE missing or NULL
-                lapply(ii_th,       ## loops over indexes for that thread
+                lapply(ii_th,          ## loops over indexes for that thread
                        FUN = tightFUN, ## handles adaptive and by.column
                        dest = cpy(w),  ## allocate own window for each thread, if we would not copy here, then copy would be handled later on by fork's copy-on-write
                        src = thisx,    ## full input
                        n = thisn)      ## scalar or in adaptive case a vector
               } else {
-                # equivalent of thisans[ii_th] = vapply(ii_th, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
+                ## equivalent of thisans[ii_th] = vapply(ii_th, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
                 .eval_into_shmvec(thisans, ii_th, tightFUN, FUN.VALUE, cpy(w), thisx, thisn)
               }
               # nocov end
@@ -463,15 +463,14 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
           .compute = .frollapply_compute()
           if (verbose)
             catf("frollapply running on mirai.compute=%s\n", .compute)
-          # altrep pointer to shared memory, input of frollapply
-          # `n` also shared because for adaptive=TRUE it is same length as `x`
+          ## altrep pointer to shared memory, input of frollapply, `n` also shared because for adaptive=TRUE it is same length as `x`
           thisx0 = mori::share(thisx)
           thisn0 = mori::share(thisn)
           jobs = vector("list", ths)
           for (th in seq_len(ths)) {
             jobs[[th]] = mirai::mirai({
-              # check if nocov required here
-              setDTthreads(1L)       ## disable nested parallelism
+              # TODO: check if nocov required here
+              setDTthreads(1L)    ## disable nested parallelism
               if (is.null(out_type)) { ## FUN.VALUE missing or NULL
                 lapply(
                   ii_th,          ## loops over indexes for that thread
@@ -487,7 +486,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
             },
             ii_th = ii[[th]], w = w, ## this copy happens once per worker, ii is all indexes for this worker
             thisx = thisx0, thisn = thisn0, ## mori::share is created early as those symbols must live at least till mirai results are collected, unlike creation passed as argument directly here
-            out_type = out_type, FUN.VALUE = FUN.VALUE, thisans = thisans, # memory optimizations via FUN.VALUE
+            out_type = out_type, FUN.VALUE = FUN.VALUE, thisans = thisans, ## memory optimizations via FUN.VALUE
             .args = list(tightFUN = tightFUN, cpy = cpy, setDTthreads = setDTthreads, .eval_into_shmvec = .eval_into_shmvec),
             .compute = .compute) ## datatable.frollapply.compute.PID
           }
@@ -495,9 +494,10 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
           internal_error("only fork and mirai should be valid at that point") # nocov
         }
         if (length(ansi)) {
+          if (!use.fork && !use.mirai) internal_error("only fork and mirai should be valid at that point") ## no point to raise it inside tryCatch so extra check here
           parallel.res = withCallingHandlers( ## collect results early to minimize time when user could raise SIGINT
             tryCatch(
-              if (use.fork) parallel::mccollect(jobs) else if (use.mirai) mirai::collect_mirai(jobs) else internal_error("only fork and mirai should be valid at that point"),
+              if (use.fork) parallel::mccollect(jobs) else if (use.mirai) mirai::collect_mirai(jobs),
               error = function(e) stopf(err.collect, e[["message"]]),
               warning = function(w) {
                 warningf(warn.collect, w[["message"]]) # nocov
@@ -514,12 +514,12 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
                   if (length(pending))
                     try(mirai::stop_mirai(pending), silent = TRUE)
                   try(mirai::collect_mirai(jobs), silent = TRUE)
-                } else internal_error("only fork and mirai should be valid at that point")
+                }
               })
               # nocov end
-              # Let the interrupt continue without invoking restarts
+              ## Let the interrupt continue without invoking restarts
             }
-          ) ## FUN.VALUE=double(1) will be: list(num, num), normally as list(list(num), list(num))
+          ) ## FUN.VALUE=double(1) will be: list(num, num), without it as list(list(num), list(num))
           parallel.err = vapply_1b(parallel.res, inherits, c("miraiError", "try-error", "errorValue"), use.names = FALSE)
           if (any(parallel.err)) {
             ## check for any errors in FUN, warnings are silently ignored
@@ -538,11 +538,11 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
           if (is.null(out_type)) {
             ## unlist parallel::mccollect(jobs)
             thisans_sub = unlist(parallel.res, recursive = FALSE, use.names = FALSE)
-            # default: list(num, num, ..., num) x 1025-n+1 times
+            ## default: list(num, num, ..., num) of  length(x)-n+1 elements
             ## fix selfref after serializing data.table from forked process
             thisans_sub = fixselfref(thisans_sub)
           } else {
-            # FUN.VALUE: num
+            ## FUN.VALUE: num, parallel.res is 0|1 return code flag
             if (!all(parallel.res == 0L))
               stopf("some workers had non-success return codes")
           }
@@ -557,7 +557,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
             if (is.null(out_type)) {
               lapply(ansi, FUN = tightFUN, dest = cpy(w), src = thisx, n = thisn)
             } else {
-              # equivalent of thisans[ansi] = vapply(ansi, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
+              ## equivalent of thisans[ansi] = vapply(ansi, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
               .eval_into_shmvec(thisans, ii_th = ansi, tightFUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), thisx = thisx, thisn = thisn)
               invisible(0L)
             },
@@ -573,7 +573,6 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
         if (!is.null(h$err))
           stopf("frollapply received an error(s) when evaluating FUN:\n%s", h$err)
       }
-      #print(address(thisans))
 
       ## align
       if (leftadaptive) {
@@ -583,51 +582,37 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
         ansmask = shift(ansmask, if (align=="left") 1L-thisn else -floor(thisn/2L), fill=FALSE, type="shift")
         ansi = which(ansmask)
       }
-      # allocate or set pointer to shared memory vector
+      ## allocate or set pointer to shared memory vector
       thisansi = (i-1L)*nn+j
       if (is.null(out_type)) {
         thisans = vector("list", thislen) # was NULL for out_type=NULL
-        if (!exists("thisans_sub")) browser() # Error in frollapply(x, n, fun, ..., simplify = unlist) : object 'thisans_sub' not found # it is used only from out_type=NULL branches which should be safe
+        #if (!exists("thisans_sub")) browser() # Error in frollapply(x, n, fun, ..., simplify = unlist) : object 'thisans_sub' not found # it is used only from out_type=NULL branches which should be safe # dev artifact
         thisans[ansi] = thisans_sub
       } else {
-        # FUN.VALUE provided
+        ## FUN.VALUE provided so force disable simplify
         simplify = FALSE
       }
-      #cat("allocate or set pointer to shmvec\n")
-      #cat("thisans:", address(thisans), "\n")
-      #cat("ans[[thisansi]]:", address(ans[[thisansi]]), "\n")
       ## fill
       filli = which(!ansmask)
-      if (is.null(out_type)) {
-        # results nested in list
+      if (is.null(out_type)) { ## results nested in list
         thisans[filli] = rep_len(list(fill), length(filli))
-      } else {
-        # FUN.VALUE provided
-        # shm handle writing to original thisans
+      } else { ## FUN.VALUE provided, shmvec handle writing to original thisans
         shm_set(thisans, filli, fill)
         if (verbose)
           catf("frollapply fill non-compute indices in shmvec %s\n", address(thisans))
       }
-      #cat("fill NA\n")
-      #cat("thisans:", address(thisans), "\n")
-      #cat("ans[[thisansi]]:", address(ans[[thisansi]]), "\n")
       if (length(ansi) && leftadaptive) {
-        if (is.null(out_type)) {
-          # non-FUN.VALUE
+        if (is.null(out_type)) { ## non-FUN.VALUE
           thisans[ansi] = rev(thisans_sub)
-        } else {
-          # FUN.VALUE
-          setfrev(thisans) # update in place
+        } else { ## FUN.VALUE
+          setfrev(thisans) ## updates in place
           if (verbose)
             catf("frollapply uses FUN.VALUE to rev in-place for left adaptive post-processing in shmvec %s\n", address(thisans))
         }
-        # FUN.VALUE no need extra processing, result is already in place
+        ## FUN.VALUE no need extra processing, results are already in place in shmvec
       }
       ans[[thisansi]] = thisans
 
-      #cat("leftadaptive rev hack\n")
-      #cat("thisans:", address(thisans), "\n")
-      #cat("ans[[thisansi]]:", address(ans[[thisansi]]), "\n")
       ## simplify
       if (is.function(simplify)) {
         ans[[thisansi]] = tryCatch(
@@ -645,17 +630,13 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
     }
   }
 
-  ## preparing output format
-  #cat("closing 1\n")
-  #cat("ans[[1L]]:", address(ans[[1L]]), "\n")
-  #cat("ans:", address(ans), "\n")
   if (length(ans)) {
     if (!xvec && length(ans)==1L) {
       ans = ans[[1L]] ## unpack atomic input
     } else if (isTRUE(give.names) || is.character(give.names)) {
-      # dynamic names based on `FUN` symbol passed, like plot's x, y axes labels
+      ## dynamic names based on `FUN` symbol passed, like plot's x, y axes labels
       fun_anonymous = is.call(fun_arg) && identical(fun_arg[[1L]], as.name("function"))
-      # handle :: and ::: nicely
+      ## handle :: and ::: nicely
       fun_ns = is.call(fun_arg) && (
         identical(fun_arg[[1L]], as.name("::")) || identical(fun_arg[[1L]], as.name(":::"))
       )
@@ -672,14 +653,5 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
       set.roll.names(ans, give.names, make.roll.names(x.len=nx, n.len=nn, n=orig$N, x.nm=xnam, n.nm=nnam, fun=fun_name, adaptive=orig$adaptive))
     }
   }
-  #cat("closing 2\n")
-  #cat("ans:", address(ans), "\n")
-  # if (!is.null(out_type) && verbose) {
-  #   if (address(ans) == thisans_addr) {
-  #     cat("frollapply FUN.VALUE optimization succeeded for zero-copy results\n")
-  #   } else {
-  #     cat("frollapply FUN.VALUE optimization failed for zero-copy results\n")
-  #   }
-  # }
   ans
 }
