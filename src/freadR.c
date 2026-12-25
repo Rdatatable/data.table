@@ -347,6 +347,7 @@ bool userOverride(int8_t *type, lenOff *colNames, const char *anchor, const int 
     SET_VECTOR_ELT(RCHK, 2, colClassesAs = allocVector(STRSXP, ncol));
     if (isString(colClassesSxp)) {
       SEXP typeEnum_idx = PROTECT(chmatch(colClassesSxp, typeRName_sxp, NUT));
+      const int *typeEnum_idxD = INTEGER_RO(typeEnum_idx);
       if (selectColClasses == false) {
         if (LENGTH(colClassesSxp) != ncol && LENGTH(colClassesSxp) != 1)
           STOP(_("colClasses= is an unnamed vector of types, length %d, but there are %d columns in the input. To specify types for a subset of columns, you can use "
@@ -356,7 +357,7 @@ bool userOverride(int8_t *type, lenOff *colNames, const char *anchor, const int 
           if (type[i] == CT_DROP) continue;                    // user might have specified the type of all columns including those dropped with drop=
           const SEXP tt = STRING_ELT(colClassesSxp, i & mask); // mask recycles colClassesSxp when it's length-1
           if (tt == NA_STRING || tt == R_BlankString) continue;  // user is ok with inherent type for this column
-          const int w = INTEGER(typeEnum_idx)[i & mask];
+          const int w = typeEnum_idxD[i & mask];
           if (tt == char_POSIXct) {
             // from v1.13.0, POSIXct is a built in type, but if the built-in doesn't support (e.g. test 1743.25 has missing tzone) then we still dispatch to as.POSIXct afterwards
             if (type[i] != CT_ISO8601_TIME) {
@@ -375,7 +376,7 @@ bool userOverride(int8_t *type, lenOff *colNames, const char *anchor, const int 
         for (int i = 0; i < n; i++) {
           SEXP tt = STRING_ELT(colClassesSxp, i);
           if (tt == NA_STRING || tt == R_BlankString) continue;
-          const int w = INTEGER(typeEnum_idx)[i];
+          const int w = typeEnum_idxD[i];
           const int y = selectInts[i];
           if (y == NA_INTEGER) continue;
           if (tt == char_POSIXct) {
@@ -395,6 +396,7 @@ bool userOverride(int8_t *type, lenOff *colNames, const char *anchor, const int 
       SEXP listNames = PROTECT(getAttrib(colClassesSxp, R_NamesSymbol));  // rchk wanted this protected
       if (!length(listNames)) STOP(_("colClasses is type list but has no names"));
       SEXP typeEnum_idx = PROTECT(chmatch(listNames, typeRName_sxp, NUT));
+      const int *typeEnum_idxD = INTEGER_RO(typeEnum_idx);
 
       int *selectRankD = NULL, rank = 1;
       if (selectColClasses) {
@@ -403,7 +405,7 @@ bool userOverride(int8_t *type, lenOff *colNames, const char *anchor, const int 
       }
 
       for (int i = 0; i < LENGTH(colClassesSxp); i++) {
-        const int colClassTypeIdx = INTEGER(typeEnum_idx)[i];
+        const int colClassTypeIdx = typeEnum_idxD[i];
         signed char colClassType = typeEnum[colClassTypeIdx - 1];
         if (colClassType == CT_DROP) continue;  // was dealt with earlier above
         SEXP items = VECTOR_ELT(colClassesSxp,i);
@@ -411,8 +413,9 @@ bool userOverride(int8_t *type, lenOff *colNames, const char *anchor, const int 
         if (isString(items)) itemsInt = PROTECT(chmatch(items, colNamesSxp, NA_INTEGER));
         else                 itemsInt = PROTECT(coerceVector(items, INTSXP));
         // UNPROTECTed directly just after this for loop. No nprotect++ here is correct.
+        const int *itemsIntD = INTEGER_RO(itemsInt);
         for (int j = 0; j < LENGTH(items); j++) {
-          const int colIdx = INTEGER(itemsInt)[j]; // NB: 1-based
+          const int colIdx = itemsIntD[j]; // NB: 1-based
           if (colIdx == NA_INTEGER) {
             if (isString(items))
               DTWARN(_("Column name '%s' (colClasses[[%d]][%d]) not found"), CHAR(STRING_ELT(items, j)), i + 1, j + 1);
