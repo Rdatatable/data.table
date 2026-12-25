@@ -132,9 +132,12 @@ fixselfref = function(x) {
 }
 
 ## helper to wrap evaluation and saving to memory in single function. We don't just use `[<-` because that causes extra copy on R side.
-.eval_into_shmvec = function(thisans, ii_th, tightFUN, FUN.VALUE, dest, thisx, thisn) {
-  # ii_th is memory index and wont be validate for NA or in-range, for performance reasons, caller of .eval_into_shmvec must be aware of that
-  shm_set(thisans, ii_th, vapply(ii_th, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = dest, src = thisx, n = thisn))
+.eval_into_shmvec = function(thisans, ii_th, tightFUN, FUN.VALUE, dest, thisx, thisn, sgn=1L, off=0L) {
+  ## ii_th is memory index and wont be validate for NA or in-range, for performance reasons, caller of .eval_into_shmvec must be aware of that
+  ## TODO: we could cut one extra copy if we re-implement vapply to allocated shmvec instead. New argument OUT can carry typeof so FUN.VALUE is not needed in this vapply modification. Moreover, this unlocks generic low overhead fork/mirai wrapper over R functions, that could possibly be used in multiple places.
+  shm_set(thisans,
+    off + sgn*ii_th, ## 'ii_th' + support of align => 'off + sgn*ii_th'
+    vapply(ii_th, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = dest, src = thisx, n = thisn))
   invisible(0L) # success return code
 }
 
@@ -155,8 +158,10 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
     stopf("'%s' must be TRUE or FALSE, or a character vector", "give.names")
   if (!isTRUEorFALSE(simplify) && !is.function(simplify))
     stopf("'%s' must be TRUE or FALSE or a function", "simplify")
-  verbose = getOption("datatable.verbose", FALSE)
-
+  verbose = getOption("datatable.verbose")
+  stopifnot(!is.null(verbose))
+  if (!length(X))
+    return(vector(mode=typeof(X), length=0L))
   align = match.arg(align)
   fun_arg = substitute(FUN)
   FUN = match.fun(FUN)
@@ -164,6 +169,8 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
     out_type = NULL # to be taken from typeof(x)
   } else {
     out_type = typeof(FUN.VALUE)
+    if (out_type != "double") ## FUN.VALUE validation
+      stop("Unsupported FUN.VALUE type in frollapply")
   }
   if (isTRUE(give.names))
     orig = list(N=N, adaptive=adaptive)
@@ -332,16 +339,6 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
       tight = function(i, dest, src, n) FUN(.Call(CmemcpyDTadaptive, dest, src, i, n), ...) # CmemcpyDTadaptive handles k[i]==0
     }
   }
-  ## prepare templates for errors and warnings
-  err.collect = gettext("frollapply calling parallel::mccollect to collect results from forked processes raised an error.\n%s")
-  warn.collect = gettext("frollapply internal call to parallel::mccollect raised a warning, FUN warnings should have been suppressed by parallel.\n%s")
-  if (is.function(simplify)) {
-    err.simplify = gettext("frollapply completed successfully but raised an error when attempting to simplify results using user specified function in 'simplify' argument. Be sure to provide 'fill' argument matching the type and shape of results returned by the your function. Use simplify=FALSE to obtain a list instead.\n%s")
-    warn.simplify = gettext("frollapply completed successfully but raised a warning when attempting to simplify results using user specified function in 'simplify' argument. Be sure to provide 'fill' argument matching the type and shape of results returned by the your function. Use simplify=FALSE to obtain a list instead.\n%s")
-  } else if (isTRUE(simplify)) {
-    err.simplify = gettext("frollapply completed successfully but raised an error when attempting to simplify results using our internal 'simplifylist' function. Be sure to provide 'fill' argument matching the type and shape of results returned by the your function. Use simplify=FALSE to obtain a list instead. If you believe your results could be automatically simplified please submit your use case as new issue in our issue tracker.\n%s")
-    warn.simplify = gettext("frollapply completed successfully but raised a warning when attempting to simplify results using our internal 'simplifylist' function. Be sure to provide 'fill' argument matching the type and shape of results returned by the your function. Use simplify=FALSE to obtain a list instead. If you believe your results could be automatically simplified please submit your use case as new issue in our issue tracker.\n%s")
-  }
 
   has.mirai = requireNamespace("mirai", quietly = TRUE) && requireNamespace("mori", quietly = TRUE)
   DTths0 = getDTthreads(FALSE)
@@ -368,24 +365,39 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
       stopf("using 'datatable.frollapply.backend' set to 'mirai' requires mirai and mori packages to be installed")
     use.fork = FALSE
     use.mirai = use.parallel
+    err.collect = gettext("frollapply calling mirai::collect_mirai to collect results from forked processes raised an error.\n%s")
+    warn.collect = gettext("frollapply internal call to mirai::collect_mirai raised a warning, FUN warnings should have been suppressed by parallel.\n%s")
   } else if (backend=="none") {
     use.fork = use.mirai = use.parallel = FALSE
   } else if (backend=="fork") {
     use.fork = use.parallel && .Platform$OS.type!="windows" # nullify fork on windows, keep on positron.
     use.mirai = use.parallel && !use.fork && has.mirai
+    err.collect = gettext("frollapply calling parallel::mccollect to collect results from forked processes raised an error.\n%s")
+    warn.collect = gettext("frollapply internal call to parallel::mccollect raised a warning, FUN warnings should have been suppressed by parallel.\n%s")
   } else {
-    internal_error("frollapply backend not supported") # nocov
+    stopf("frollapply backend not supported")
   }
   if (verbose && !use.parallel)
     catf("frollapply running on single CPU thread\n")
 
+  ## prepare templates for errors and warnings
+  if (is.function(simplify)) {
+    err.simplify = gettext("frollapply completed successfully but raised an error when attempting to simplify results using user specified function in 'simplify' argument. Be sure to provide 'fill' argument matching the type and shape of results returned by the your function. Use simplify=FALSE to obtain a list instead.\n%s")
+    warn.simplify = gettext("frollapply completed successfully but raised a warning when attempting to simplify results using user specified function in 'simplify' argument. Be sure to provide 'fill' argument matching the type and shape of results returned by the your function. Use simplify=FALSE to obtain a list instead.\n%s")
+  } else if (isTRUE(simplify)) {
+    err.simplify = gettext("frollapply completed successfully but raised an error when attempting to simplify results using our internal 'simplifylist' function. Be sure to provide 'fill' argument matching the type and shape of results returned by the your function. Use simplify=FALSE to obtain a list instead. If you believe your results could be automatically simplified please submit your use case as new issue in our issue tracker.\n%s")
+    warn.simplify = gettext("frollapply completed successfully but raised a warning when attempting to simplify results using our internal 'simplifylist' function. Be sure to provide 'fill' argument matching the type and shape of results returned by the your function. Use simplify=FALSE to obtain a list instead. If you believe your results could be automatically simplified please submit your use case as new issue in our issue tracker.\n%s")
+  }
+
   ans = vector("list", nx*nn)
+  use.parallel0 = use.parallel ## before the loop so it can be re-set for each iteration
   ## vectorized x
   for (i in seq_len(nx)) {
     thisx = X[[i]]
     thislen = len[i]
     if (thislen) {
-      if (use.parallel) {
+      use.parallel = use.parallel0
+      if (use.parallel0) { ## reset parallel for every element, so list(1:10, 1:1025) can run parallel for the second one.
         ## throttle threads, 1024 get 1th, 1025 get 2ths.
         DTths = getDTthreadsC(thislen, TRUE)
         use.parallel = DTths > 1L
@@ -415,18 +427,19 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
       } else {
         tight0
       }
+      ## align
+      if (leftadaptive) {
+        o_sgn = -1L; o_off = thislen + 1L
+      } else {
+        o_sgn = 1L
+        o_off = if (align=="right" || !thisn) 0L else if (align=="left") 1L-thisn else -as.integer(floor(thisn/2L))
+      }
       ## shmvec
       if (is.null(out_type)) {
         thisans = NULL
       } else {
-        if (typeof(FUN.VALUE) == "double") {
-          thisans = shm_double(thislen)
-        } else if (typeof(FUN.VALUE) == "integer") {
-          stop("FUN.VALUE=int not yet implemented, use as.double() on your results if needed")
-        } else {
-          stop("unsupported FUN.VALUE type")
-        }
-        # user can compare to their `address(frollapply(verbose=T))` to see if it matches.
+        thisans = shm_double(thislen)
+        ## user can compare to their `address(frollapply(verbose=T))` to see if it matches.
         thisans_addr = address(thisans)
         if (verbose)
           catf("frollapply uses FUN.VALUE to pre-allocate shared vector shmvec %s\n", thisans_addr)
@@ -454,7 +467,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
                        n = thisn)      ## scalar or in adaptive case a vector
               } else {
                 ## equivalent of thisans[ii_th] = vapply(ii_th, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
-                .eval_into_shmvec(thisans, ii_th, tightFUN, FUN.VALUE, cpy(w), thisx, thisn)
+                .eval_into_shmvec(thisans, ii_th, tightFUN, FUN.VALUE, cpy(w), thisx, thisn, o_sgn, o_off)
               }
               # nocov end
             })[["pid"]]
@@ -481,7 +494,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
                 )
               } else {
                 # equivalent of thisans[ii_th] = vapply(ii_th, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
-                .eval_into_shmvec(thisans, ii_th, tightFUN, FUN.VALUE, cpy(w), thisx, thisn)
+                .eval_into_shmvec(thisans, ii_th, tightFUN, FUN.VALUE, cpy(w), thisx, thisn, o_sgn, o_off)
               }
             },
             ii_th = ii[[th]], w = w, ## this copy happens once per worker, ii is all indexes for this worker
@@ -558,7 +571,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
               lapply(ansi, FUN = tightFUN, dest = cpy(w), src = thisx, n = thisn)
             } else {
               ## equivalent of thisans[ansi] = vapply(ansi, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
-              .eval_into_shmvec(thisans, ii_th = ansi, tightFUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), thisx = thisx, thisn = thisn)
+              .eval_into_shmvec(thisans, ii_th = ansi, tightFUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), thisx = thisx, thisn = thisn, sgn = o_sgn, off = o_off)
               invisible(0L)
             },
             error = function(e) h$err = conditionMessage(e)
@@ -605,9 +618,9 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
         if (is.null(out_type)) { ## non-FUN.VALUE
           thisans[ansi] = rev(thisans_sub)
         } else { ## FUN.VALUE
-          setfrev(thisans) ## updates in place
-          if (verbose)
-            catf("frollapply uses FUN.VALUE to rev in-place for left adaptive post-processing in shmvec %s\n", address(thisans))
+          #setfrev(thisans) ## updates in place no longer needed because workers already wrote at reversed positions via sgn = o_sgn, off = o_off
+          #if (verbose)
+          #  catf("frollapply uses FUN.VALUE to rev in-place for left adaptive post-processing in shmvec %s\n", address(thisans))
         }
         ## FUN.VALUE no need extra processing, results are already in place in shmvec
       }

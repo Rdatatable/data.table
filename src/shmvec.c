@@ -35,7 +35,10 @@ SEXP shm_map(SEXP name, SEXP n_, SEXP create) {
   // map the whole segment read-write, MAP_SHARED so writes are visible to every process mapping the same name
   void *p = mmap(NULL, bytes(n), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
   close(fd);
-  if (p == MAP_FAILED) internal_error(__func__, "mmap failed"); // nocov
+  if (p == MAP_FAILED) {
+    if (own) shm_unlink(nm);
+    internal_error(__func__, "mmap failed"); // nocov
+  }
   // meta: length and pid for cleanup
   SEXP meta = PROTECT(allocVector(REALSXP, 2));
   REAL(meta)[0] = n; REAL(meta)[1] = own ? getpid() : 0;
@@ -50,7 +53,7 @@ SEXP shm_map(SEXP name, SEXP n_, SEXP create) {
 SEXP shm_set(SEXP x, SEXP i, SEXP v) {
   if (!R_altrep_inherits(x, shmvec)) error("x is not a shared vector");
   if (!isReal(v)) error("v must be double");
-  const R_xlen_t n = XLENGTH(i), m = XLENGTH(v), nx = XLENGTH(x);
+  const R_xlen_t n = XLENGTH(i), m = XLENGTH(v); //, nx = XLENGTH(x);
   if (n && m != 1 && m != n) error("length(v) must be 1 or length(i)");
   double *d = PTR(x);
   const double *vv = REAL_RO(v); // double(1) support only for now

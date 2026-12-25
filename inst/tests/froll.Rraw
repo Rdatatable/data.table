@@ -2394,3 +2394,15 @@ test(6103.13,
   ans,
   output = "shared vector",
   options = c(datatable.verbose = TRUE, datatable.frollapply.backend = "none"))
+
+# align and shmvec
+x = as.double(1:8)
+test(6104.01, frollapply(x, 3, sum, FUN.VALUE=double(1)), c(NA,NA,6,9,12,15,18,21))
+test(6104.02, frollapply(x, 3, sum, align="left"), c(6,9,12,15,18,21,NA,NA))
+test(6104.03, frollapply(x, 3, sum, align="left", FUN.VALUE=double(1)), c(6,9,12,15,18,21,NA,NA))
+test(6104.04, frollapply(x, 3, sum, align="center"), c(NA,6,9,12,15,18,21,NA))
+test(6104.05, frollapply(x, 3, sum, align="center", FUN.VALUE=double(1)), c(NA,6,9,12,15,18,21,NA))
+n = rep(3L, length(x))
+test(6104.06, frollapply(x, n, sum, adaptive=TRUE, align="left"), c(6,9,12,15,18,21,NA,NA))
+test(6104.07, frollapply(x, n, sum, adaptive=TRUE, align="left", FUN.VALUE=double(1)), c(6,9,12,15,18,21,NA,NA))
+test(6104.08, frollapply(x, n, sum, adaptive=TRUE, FUN.VALUE=double(1)), c(NA,NA,6,9,12,15,18,21))
