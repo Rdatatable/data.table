@@ -92,14 +92,10 @@ SEXP shm_set(SEXP x, SEXP i, SEXP v) {
 static R_xlen_t shmvec_length(SEXP x) { return LEN(x); }
 static void *shmvec_dataptr(SEXP x, Rboolean w) { return PTR(x); }
 static const void *shmvec_dataptr_or_null(SEXP x) { return PTR(x); }
-static SEXP shmvec_state(SEXP x) { return CONS(R_ExternalPtrTag(R_altrep_data1(x)), ScalarReal(LEN(x))); }
-static SEXP shmvec_unserialize(SEXP c, SEXP s) { return shm_map(CAR(s), CDR(s), ScalarLogical(0)); }
 
 void shmvec_init(DllInfo *dll) { // called from R_init_data_table
   shmvec = R_make_altreal_class("shmvec", "data.table", dll);
   R_set_altrep_Length_method(shmvec, shmvec_length);
   R_set_altvec_Dataptr_method(shmvec, shmvec_dataptr);
   R_set_altvec_Dataptr_or_null_method(shmvec, shmvec_dataptr_or_null);
-  R_set_altrep_Serialized_state_method(shmvec, shmvec_state);
-  R_set_altrep_Unserialize_method(shmvec, shmvec_unserialize);
 }

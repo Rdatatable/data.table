@@ -141,6 +141,16 @@ fixselfref = function(x) {
   invisible(0L) # success return code
 }
 
+.frollapply_tight = function(FUN, ..., adaptive, by.column, n0=FALSE) {
+  force(FUN); list(...) ## force promises, an unforced promise would serialize together with the frame it was created in
+  if (n0) function(i, dest, src, n) FUN(dest, ...)
+  else if (!adaptive && by.column) function(i, dest, src, n) FUN(.Call(CmemcpyVector, dest, src, i, n), ...)
+  else if (!adaptive) function(i, dest, src, n) FUN(.Call(CmemcpyDT, dest, src, i, n), ...)
+  else if (by.column) function(i, dest, src, n) FUN(.Call(CmemcpyVectoradaptive, dest, src, i, n), ...)
+  else function(i, dest, src, n) FUN(.Call(CmemcpyDTadaptive, dest, src, i, n), ...)
+}
+.frollapply_cpy_growable = function(x) .Call(CcopyAsGrowable, x)
+
 frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, align=c("right","left","center"), adaptive=FALSE, partial=FALSE, give.names=FALSE, simplify=TRUE, x, n) {
   if (!missing(x)) {
     stopf("'x' is deprecated in frollapply, use 'X' instead")
@@ -160,8 +170,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
     stopf("'%s' must be TRUE or FALSE or a function", "simplify")
   verbose = getOption("datatable.verbose")
   stopifnot(!is.null(verbose))
-  if (!length(X))
-    return(vector(mode=typeof(X), length=0L))
+
   align = match.arg(align)
   fun_arg = substitute(FUN)
   FUN = match.fun(FUN)
@@ -170,8 +179,15 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
   } else {
     out_type = typeof(FUN.VALUE)
     if (out_type != "double") ## FUN.VALUE validation
-      stop("Unsupported FUN.VALUE type in frollapply")
+      stopf("Unsupported FUN.VALUE type in frollapply")
   }
+  if (!length(X)) ## early return also respects FUN.VALUE
+    return(
+      vector(
+        mode=if (is.null(out_type) || is.list(X)) typeof(X) else out_type,
+        length=0L
+      )
+    )
   if (isTRUE(give.names))
     orig = list(N=N, adaptive=adaptive)
 
@@ -308,20 +324,21 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
       }
       mask
     }
-    tight0 = function(i, dest, src, n) FUN(dest, ...) ## skip memcpy when n==0
+    tight0 = .frollapply_tight(FUN, ..., adaptive=FALSE, by.column=by.column, n0=TRUE) ## skip memcpy when n==0
     if (by.column) {
       allocWindow = function(x, n) x[seq_len(n)]
-      tight = function(i, dest, src, n) FUN(.Call(CmemcpyVector, dest, src, i, n), ...)
+      ## four variants of `tight = function(...)` lines
+      tight = .frollapply_tight(FUN, ..., adaptive=adaptive, by.column=by.column)
     } else {
       if (!list.df) {
         allocWindow = function(x, n) x[seq_len(n), , drop=FALSE]
       } else {
         allocWindow = function(x, n) lapply(x, `[`, seq_len(n))
       }
-      tight = function(i, dest, src, n) FUN(.Call(CmemcpyDT, dest, src, i, n), ...)
+      tight = .frollapply_tight(FUN, ..., adaptive=adaptive, by.column=by.column)
     }
   } else {
-    cpy = function(x) .Call(CcopyAsGrowable, x)
+    cpy = .frollapply_cpy_growable
     ansMask = function(len, n) {
       mask = seq_len(len) >= n
       mask[is.na(mask)] = FALSE ## test 6010.206
@@ -329,14 +346,14 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
     }
     if (by.column) {
       allocWindow = function(x, n) cpy(x[seq_len(max(n, na.rm=TRUE))])
-      tight = function(i, dest, src, n) FUN(.Call(CmemcpyVectoradaptive, dest, src, i, n), ...) # CmemcpyVectoradaptive handles k[i]==0
+      tight  = .frollapply_tight(FUN, ..., adaptive=adaptive, by.column=by.column) # CmemcpyVectoradaptive handles k[i]==0
     } else {
       if (!list.df) {
         allocWindow = function(x, n) cpy(x[seq_len(max(n, na.rm=TRUE)), , drop=FALSE])
       } else {
         allocWindow = function(x, n) cpy(lapply(x, `[`, seq_len(max(n))))
       }
-      tight = function(i, dest, src, n) FUN(.Call(CmemcpyDTadaptive, dest, src, i, n), ...) # CmemcpyDTadaptive handles k[i]==0
+      tight  = .frollapply_tight(FUN, ..., adaptive=adaptive, by.column=by.column) ## CmemcpyDTadaptive handles k[i]==0
     }
   }
 
@@ -350,11 +367,11 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
       if (has.mirai) {
         backend = "mirai"
         if (verbose)
-          catf("frollapply parallel backend set mirai.")
+          catf("frollapply parallel backend set to mirai.\n")
       } else {
         backend = "none"
         if (verbose)
-          catf("frollapply parallel backend not available on windows or positron, mirai and mori are not installed, run single threaded.")
+          catf("frollapply parallel backend not available on windows or positron, mirai and mori are not installed, run single threaded.\n")
       }
     } else {
       backend = "fork" # default
@@ -365,7 +382,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
       stopf("using 'datatable.frollapply.backend' set to 'mirai' requires mirai and mori packages to be installed")
     use.fork = FALSE
     use.mirai = use.parallel
-    err.collect = gettext("frollapply calling mirai::collect_mirai to collect results from forked processes raised an error.\n%s")
+    err.collect = gettext("frollapply calling mirai::collect_mirai to collect results from sub processes raised an error.\n%s")
     warn.collect = gettext("frollapply internal call to mirai::collect_mirai raised a warning, FUN warnings should have been suppressed by parallel.\n%s")
   } else if (backend=="none") {
     use.fork = use.mirai = use.parallel = FALSE
@@ -437,8 +454,10 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
       ## shmvec
       if (is.null(out_type)) {
         thisans = NULL
+        thisans_name = NULL
       } else {
-        thisans = shm_double(thislen)
+        thisans_name = shm_name()
+        thisans = shm_double(thislen, thisans_name)
         ## user can compare to their `address(frollapply(verbose=T))` to see if it matches.
         thisans_addr = address(thisans)
         if (verbose)
@@ -493,14 +512,17 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
                   n = thisn       ## mori shared, scalar or in adaptive case a vector
                 )
               } else {
+                thisans = shm_attach(thisans_name, thislen) ## attach in the worker, by name
                 # equivalent of thisans[ii_th] = vapply(ii_th, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
                 .eval_into_shmvec(thisans, ii_th, tightFUN, FUN.VALUE, cpy(w), thisx, thisn, o_sgn, o_off)
               }
             },
             ii_th = ii[[th]], w = w, ## this copy happens once per worker, ii is all indexes for this worker
             thisx = thisx0, thisn = thisn0, ## mori::share is created early as those symbols must live at least till mirai results are collected, unlike creation passed as argument directly here
-            out_type = out_type, FUN.VALUE = FUN.VALUE, thisans = thisans, ## memory optimizations via FUN.VALUE
-            .args = list(tightFUN = tightFUN, cpy = cpy, setDTthreads = setDTthreads, .eval_into_shmvec = .eval_into_shmvec),
+            out_type = out_type, FUN.VALUE = FUN.VALUE, ## memory optimizations via FUN.VALUE
+            thisans_name = thisans_name, thislen = thislen, ## shmvec name and length only, no data that serialize costs
+            o_sgn = o_sgn, o_off = o_off,
+            .args = list(tightFUN = tightFUN, cpy = cpy, setDTthreads = setDTthreads, .eval_into_shmvec = .eval_into_shmvec, shm_attach = shm_attach),
             .compute = .compute) ## datatable.frollapply.compute.PID
           }
         } else {
@@ -599,8 +621,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
       thisansi = (i-1L)*nn+j
       if (is.null(out_type)) {
         thisans = vector("list", thislen) # was NULL for out_type=NULL
-        #if (!exists("thisans_sub")) browser() # Error in frollapply(x, n, fun, ..., simplify = unlist) : object 'thisans_sub' not found # it is used only from out_type=NULL branches which should be safe # dev artifact
-        thisans[ansi] = thisans_sub
+        if (length(ansi)) thisans[ansi] = thisans_sub
       } else {
         ## FUN.VALUE provided so force disable simplify
         simplify = FALSE

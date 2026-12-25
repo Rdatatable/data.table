@@ -2,10 +2,20 @@
 # counter for unique shmvec names
 .shm$k = 0L
 
-# creates shared vector double
-shm_double = function(n) {
+# unique name for a new shared vector
+shm_name = function() {
   .shm$k = .shm$k + 1L
-  .Call(Cshm_map, sprintf("/shmvec-%d-%d", Sys.getpid(), .shm$k), as.double(n), TRUE)
+  sprintf("/shmvec-%d-%d", Sys.getpid(), .shm$k)
+}
+
+# creates shared vector double under given name
+shm_double = function(n, name=shm_name()) {
+  .Call(Cshm_map, name, as.double(n), TRUE)
+}
+
+# opens existing shared vector by name, used by workers
+shm_attach = function(name, n) {
+  .Call(Cshm_map, name, as.double(n), FALSE)
 }
 
 # unsafe to call with random input

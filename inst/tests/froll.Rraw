@@ -2362,7 +2362,7 @@ if (has.mirai) test(6103.01,
   ans,
   output = "frollapply running on mirai",
   notOutput = "fork",
-  options = c(datatable.verbose = TRUE, datatable.frollapply.backend = "mirai"))
+  options = list(datatable.verbose = TRUE, datatable.frollapply.backend = "mirai"))
 test(6103.02,
   frollapply(1:1025, 5, mean),
   ans,
@@ -2370,30 +2370,30 @@ test(6103.02,
     if (has.mirai) "mirai and mori are installed and will be used instead"
     else "mirai and mori are not installed, runs single threaded"
   } else "frollapply running on fork",
-  options = c(datatable.verbose = TRUE, datatable.frollapply.backend = "fork"))
+  options = list(datatable.verbose = TRUE, datatable.frollapply.backend = "fork"))
 test(6103.03,
   frollapply(1:1025, 5, mean),
   ans,
   output = "frollapply runs single threaded",
   notOutput = "fork",
-  options = c(datatable.verbose = TRUE, datatable.frollapply.backend = "none"))
+  options = list(datatable.verbose = TRUE, datatable.frollapply.backend = "none"))
 
 # mirai and FUN.VALUE
 if (has.mirai) test(6103.11,
   frollapply(1:1025, 5, mean, FUN.VALUE = double(1)),
   ans,
   output = "shared vector",
-  options = c(datatable.verbose = TRUE, datatable.frollapply.backend = "mirai"))
+  options = list(datatable.verbose = TRUE, datatable.frollapply.backend = "mirai"))
 if (has.fork) test(6103.12,
   frollapply(1:1025, 5, mean, FUN.VALUE = double(1)),
   ans,
   output = "shared vector",
-  options = c(datatable.verbose = TRUE, datatable.frollapply.backend = "fork"))
+  options = list(datatable.verbose = TRUE, datatable.frollapply.backend = "fork"))
 test(6103.13,
   frollapply(1:1025, 5, mean, FUN.VALUE = double(1)),
   ans,
   output = "shared vector",
-  options = c(datatable.verbose = TRUE, datatable.frollapply.backend = "none"))
+  options = list(datatable.verbose = TRUE, datatable.frollapply.backend = "none"))
 
 # align and shmvec
 x = as.double(1:8)
@@ -2406,3 +2406,7 @@ n = rep(3L, length(x))
 test(6104.06, frollapply(x, n, sum, adaptive=TRUE, align="left"), c(6,9,12,15,18,21,NA,NA))
 test(6104.07, frollapply(x, n, sum, adaptive=TRUE, align="left", FUN.VALUE=double(1)), c(6,9,12,15,18,21,NA,NA))
 test(6104.08, frollapply(x, n, sum, adaptive=TRUE, FUN.VALUE=double(1)), c(NA,NA,6,9,12,15,18,21))
+
+# no lazy evaluation in apply arguments
+g = function(v, a, b) a
+test(6104.17, frollapply(1:5, 2, g, a=1, b=stop("lazy")), error="lazy")
