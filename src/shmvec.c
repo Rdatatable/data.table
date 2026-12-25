@@ -1,5 +1,11 @@
 #include "data.table.h"
 #include <R_ext/Altrep.h>   // altrep
+#ifdef _WIN32
+// shared vector is POSIX only for now, frollapply does not use it on windows
+SEXP shm_map(SEXP name, SEXP n_, SEXP create) { error("shared vector is not supported on windows"); }
+SEXP shm_set(SEXP x, SEXP i, SEXP v) { error("shared vector is not supported on windows"); }
+void shmvec_init(DllInfo *dll) {}
+#else
 #include <sys/mman.h>       // shm_open, mmap
 #include <fcntl.h>          // O_* flags passed to shm_open
 #include <unistd.h>         // ftruncate, close, getpid
@@ -13,32 +19,34 @@ static size_t bytes(double n) {
   // mmap can't map zero bytes. POSIX says mmap() with length 0 fails with EINVAL
 }
 
+static void *seg_map(const char *nm, size_t sz, bool own) {
+  int fd = shm_open(nm, own ? O_CREAT | O_EXCL | O_RDWR : O_RDWR, 0600);
+  if (fd < 0) return NULL;
+  if (own && ftruncate(fd, sz)) { close(fd); shm_unlink(nm); return NULL; }
+  void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  close(fd);
+  if (p == MAP_FAILED) {
+    if (own) shm_unlink(nm);
+    return NULL;
+  }
+  return p;
+}
+static void seg_unmap(void *p, size_t sz, const char *nm, bool own) {
+  munmap(p, sz);
+  if (own) shm_unlink(nm);
+}
+
 static void finalizer(SEXP xp) {
   double *m = REAL(R_ExternalPtrProtected(xp));
-  munmap(R_ExternalPtrAddr(xp), bytes(m[0]));
-  if ((pid_t) m[1] == getpid()) shm_unlink(CHAR(STRING_ELT(R_ExternalPtrTag(xp), 0)));
+  seg_unmap(R_ExternalPtrAddr(xp), bytes(m[0]), CHAR(STRING_ELT(R_ExternalPtrTag(xp), 0)), (int) m[1] == (int) getpid());
 }
 
 SEXP shm_map(SEXP name, SEXP n_, SEXP create) {
   const char *nm = CHAR(STRING_ELT(name, 0));
   double n = asReal(n_);
   int own = asLogical(create);
-  // owner creates a new segment read-write (fails if the name exists)
-  // workers open the existing one read-write; 0600 = owner read+write only
-  int fd = shm_open(nm, own ? O_CREAT | O_EXCL | O_RDWR : O_RDWR, 0600);
-  if (fd < 0) internal_error(__func__, "shm_open('%s') failed", nm); // nocov
-  if (own && ftruncate(fd, bytes(n))) { // set size of shmvec
-    close(fd); // nocov
-    shm_unlink(nm); // nocov
-    internal_error(__func__, "ftruncate failed"); // nocov
-  }
-  // map the whole segment read-write, MAP_SHARED so writes are visible to every process mapping the same name
-  void *p = mmap(NULL, bytes(n), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-  close(fd);
-  if (p == MAP_FAILED) {
-    if (own) shm_unlink(nm);
-    internal_error(__func__, "mmap failed"); // nocov
-  }
+  void *p = seg_map(nm, bytes(n), own);
+  if (!p) internal_error(__func__, "shared vector '%s' could not be %s", nm, own ? "created" : "opened"); // nocov
   // meta: length and pid for cleanup
   SEXP meta = PROTECT(allocVector(REALSXP, 2));
   REAL(meta)[0] = n; REAL(meta)[1] = own ? getpid() : 0;
@@ -99,3 +107,5 @@ void shmvec_init(DllInfo *dll) { // called from R_init_data_table
   R_set_altvec_Dataptr_method(shmvec, shmvec_dataptr);
   R_set_altvec_Dataptr_or_null_method(shmvec, shmvec_dataptr_or_null);
 }
+
+#endif

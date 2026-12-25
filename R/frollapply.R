@@ -188,6 +188,12 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
         length=0L
       )
     )
+  ## ignore shmvec optimization on windows
+  if (!is.null(out_type) && .Platform$OS.type == "windows") {
+    if (verbose)
+      catf("frollapply FUN.VALUE optimization is not available on windows. It will be ignored.\n")
+    out_type = NULL
+  }
   if (isTRUE(give.names))
     orig = list(N=N, adaptive=adaptive)
 
