@@ -177,9 +177,14 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
   if (is.null(FUN.VALUE)) {
     out_type = NULL # to be taken from typeof(x)
   } else {
-    out_type = typeof(FUN.VALUE)
-    if (out_type != "double") ## FUN.VALUE validation
-      stopf("Unsupported FUN.VALUE type in frollapply")
+    ## only plain double(1) for now: is.object rejects Date, POSIXct, difftime, integer64 which are double underneath but would lose their class
+    if (!is.double(FUN.VALUE) || length(FUN.VALUE) != 1L || is.object(FUN.VALUE))
+      stopf("'FUN.VALUE' must be NULL or a length 1 double without a class, for example double(1)")
+    out_type = "double"
+    ## answer is a double vector so fill has to be a single number, default NA is logical
+    if (length(fill) != 1L || is.object(fill) || !(is.numeric(fill) || (is.logical(fill) && is.na(fill))))
+      stopf("'fill' must be a length 1 numeric or NA when 'FUN.VALUE' is used")
+    fill = as.double(fill)
   }
   if (!length(X)) ## early return also respects FUN.VALUE
     return(
@@ -189,11 +194,9 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
       )
     )
   ## ignore shmvec optimization on windows
-  if (!is.null(out_type) && .Platform$OS.type == "windows") {
-    if (verbose)
-      catf("frollapply FUN.VALUE optimization is not available on windows. It will be ignored.\n")
-    out_type = NULL
-  }
+  use.shm = !is.null(out_type) && .Platform$OS.type != "windows"
+  if (verbose && !is.null(out_type) && !use.shm)
+    catf("frollapply FUN.VALUE shared vector is not available on windows, regular vector will be used.\n")
   if (isTRUE(give.names))
     orig = list(N=N, adaptive=adaptive)
 
@@ -368,17 +371,12 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
   use.parallel = DTths0 > 1L
   backend = getOption("datatable.frollapply.backend") # fork will be default, after we ensure that explicitly set 'fork' is not nullified on positron.
   if (is.null(backend)) {
-    ##  windows or positron
+    ## fork is not available on windows and not used on positron
+    ## mirai is opt-in only: it evaluates FUN in a separate R session, so FUN that worked single threaded could fail there
     if (.Platform$OS.type=="windows" || .positron()) {
-      if (has.mirai) {
-        backend = "mirai"
-        if (verbose)
-          catf("frollapply parallel backend set to mirai.\n")
-      } else {
-        backend = "none"
-        if (verbose)
-          catf("frollapply parallel backend not available on windows or positron, mirai and mori are not installed, run single threaded.\n")
-      }
+      backend = "none"
+      if (verbose)
+        catf("frollapply parallel backend not available on windows or positron, run single threaded. Use options(datatable.frollapply.backend='mirai') to opt-in to mirai.\n")
     } else {
       backend = "fork" # default
     }
@@ -393,7 +391,9 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
   } else if (backend=="none") {
     use.fork = use.mirai = use.parallel = FALSE
   } else if (backend=="fork") {
-    use.fork = use.parallel && .Platform$OS.type!="windows" # nullify fork on windows, keep on positron.
+    if (.Platform$OS.type=="windows")
+      stopf("Option datatable.frollapply.backend set to fork explicitly. Fork is not available on windows.")
+    use.fork = use.parallel
     use.mirai = use.parallel && !use.fork && has.mirai
     err.collect = gettext("frollapply calling parallel::mccollect to collect results from forked processes raised an error.\n%s")
     warn.collect = gettext("frollapply internal call to parallel::mccollect raised a warning, FUN warnings should have been suppressed by parallel.\n%s")
@@ -432,6 +432,8 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
         }
       }
     }
+    ## altrep pointer to shared memory, input of frollapply
+    thisx0 = mori::share(thisx)
     ## vectorized n
     for (j in seq_len(nn)) {
       if (!thislen) {
@@ -461,9 +463,21 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
       if (is.null(out_type)) {
         thisans = NULL
         thisans_name = NULL
+      } else if (!use.shm) {
+        thisans_name = NULL
+        thisans = vector(out_type, thislen)
       } else {
         thisans_name = shm_name()
         thisans = shm_double(thislen, thisans_name)
+        ## could not create shared vector, most likely /dev/shm too small, use regular vector from now on
+        if (is.null(thisans)) {
+          if (verbose)
+            catf("frollapply could not allocate shared vector of length %d, regular vector will be used.\n", thislen)
+          use.shm = FALSE
+          thisans_name = NULL
+          thisans = vector(out_type, thislen)
+        }
+        if (!use.mirai) shm_drop_name(thisans) ## only mirai workers attach by name
         ## user can compare to their `address(frollapply(verbose=T))` to see if it matches.
         thisans_addr = address(thisans)
         if (verbose)
@@ -490,6 +504,8 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
                        dest = cpy(w),  ## allocate own window for each thread, if we would not copy here, then copy would be handled later on by fork's copy-on-write
                        src = thisx,    ## full input
                        n = thisn)      ## scalar or in adaptive case a vector
+              } else if (!use.shm) {
+                vapply(ii_th, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
               } else {
                 ## equivalent of thisans[ii_th] = vapply(ii_th, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
                 .eval_into_shmvec(thisans, ii_th, tightFUN, FUN.VALUE, cpy(w), thisx, thisn, o_sgn, o_off)
@@ -502,7 +518,6 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
           if (verbose)
             catf("frollapply running on mirai.compute=%s\n", .compute)
           ## altrep pointer to shared memory, input of frollapply, `n` also shared because for adaptive=TRUE it is same length as `x`
-          thisx0 = mori::share(thisx)
           thisn0 = mori::share(thisn)
           jobs = vector("list", ths)
           for (th in seq_len(ths)) {
@@ -517,6 +532,8 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
                   src = thisx,    ## mori shared object as input
                   n = thisn       ## mori shared, scalar or in adaptive case a vector
                 )
+              } else if (!use.shm) {
+                vapply(ii_th, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
               } else {
                 thisans = shm_attach(thisans_name, thislen) ## attach in the worker, by name
                 # equivalent of thisans[ii_th] = vapply(ii_th, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
@@ -525,7 +542,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
             },
             ii_th = ii[[th]], w = w, ## this copy happens once per worker, ii is all indexes for this worker
             thisx = thisx0, thisn = thisn0, ## mori::share is created early as those symbols must live at least till mirai results are collected, unlike creation passed as argument directly here
-            out_type = out_type, FUN.VALUE = FUN.VALUE, ## memory optimizations via FUN.VALUE
+            out_type = out_type, FUN.VALUE = FUN.VALUE, use.shm = use.shm, ## memory optimizations via FUN.VALUE
             thisans_name = thisans_name, thislen = thislen, ## shmvec name and length only, no data that serialize costs
             o_sgn = o_sgn, o_off = o_off,
             .args = list(tightFUN = tightFUN, cpy = cpy, setDTthreads = setDTthreads, .eval_into_shmvec = .eval_into_shmvec, shm_attach = shm_attach),
@@ -582,6 +599,9 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
             ## default: list(num, num, ..., num) of  length(x)-n+1 elements
             ## fix selfref after serializing data.table from forked process
             thisans_sub = fixselfref(thisans_sub)
+          } else if (!use.shm) {
+            ## one double vector per worker, in order of ansi
+            thisans_sub = unlist(parallel.res, recursive = FALSE, use.names = FALSE)
           } else {
             ## FUN.VALUE: num, parallel.res is 0|1 return code flag
             if (!all(parallel.res == 0L))
@@ -597,6 +617,8 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
           tryCatch(
             if (is.null(out_type)) {
               lapply(ansi, FUN = tightFUN, dest = cpy(w), src = thisx, n = thisn)
+            } else if (!use.shm) {
+              vapply(ansi, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
             } else {
               ## equivalent of thisans[ansi] = vapply(ansi, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
               .eval_into_shmvec(thisans, ii_th = ansi, tightFUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), thisx = thisx, thisn = thisn, sgn = o_sgn, off = o_off)
@@ -614,6 +636,8 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
         if (!is.null(h$err))
           stopf("frollapply received an error(s) when evaluating FUN:\n%s", h$err)
       }
+      ## shmvec nobody attaches anymore
+      if (use.shm) shm_drop_name(thisans)
 
       ## align
       if (leftadaptive) {
@@ -631,11 +655,17 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
       } else {
         ## FUN.VALUE provided so force disable simplify
         simplify = FALSE
+        ## without shared vector workers did not write into thisans, ansi is already aligned here
+        if (!use.shm && length(ansi)) {
+          thisans[ansi] = if (leftadaptive) rev(thisans_sub) else thisans_sub
+        }
       }
       ## fill
       filli = which(!ansmask)
       if (is.null(out_type)) { ## results nested in list
         thisans[filli] = rep_len(list(fill), length(filli))
+      } else if (!use.shm) {
+        thisans[filli] = as.double(fill)
       } else { ## FUN.VALUE provided, shmvec handle writing to original thisans
         shm_set(thisans, filli, fill)
         if (verbose)

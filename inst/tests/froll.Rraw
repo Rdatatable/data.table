@@ -2345,31 +2345,37 @@ test(6101.08, names(frollapply(list(1:3), 2, list(a=function(x) x+1)$a, give.nam
 # 1025 to force fork threshold, up to 1024 disabled to single threaded
 test(6102.01, frollapply(1:1025, 5, mean), frollmean(1:1025, 5), notOutput = "FUN.VALUE", options=c(datatable.verbose=TRUE))
 test(6102.02, frollapply(1:1025, 5, mean, FUN.VALUE = double(1)), frollmean(1:1025, 5), output = "FUN.VALUE", options=c(datatable.verbose=TRUE))
+# FUN.VALUE decides type of the answer on every platform
+test(6102.03, frollapply(1:3, 2, sum), c(NA,3L,5L))
+test(6102.04, frollapply(1:3, 2, sum, FUN.VALUE=double(1)), c(NA,3,5))
 # corner case 0 length input consistency
 test(6102.11, frollapply(integer(), 2, FUN=mean), integer(0))
 test(6102.12, frollapply(list(v1=integer(), v2=integer()), 2, FUN=mean), list(integer(0), integer(0)))
 test(6102.13, frollapply(integer(), 2, FUN=mean, FUN.VALUE=1.5), double(0))
 test(6102.14, frollapply(list(v1=integer(), v2=integer()), 2, FUN=mean, FUN.VALUE=1.5), list(double(0), double(0)))
+# FUN.VALUE and fill validation
+test(6102.21, frollapply(1:3, 2, sum, FUN.VALUE=1L), error="'FUN.VALUE' must be NULL or a length 1 double")
+test(6102.22, frollapply(1:3, 2, range, FUN.VALUE=double(2)), error="'FUN.VALUE' must be NULL or a length 1 double")
+test(6102.23, frollapply(1:3, 2, sum, FUN.VALUE=Sys.Date()), error="'FUN.VALUE' must be NULL or a length 1 double")
+test(6102.24, frollapply(1:3, 2, sum, FUN.VALUE=1, fill=c(1,2)), error="'fill' must be a length 1 numeric or NA")
+test(6102.25, frollapply(1:3, 2, sum, FUN.VALUE=1, fill="a"), error="'fill' must be a length 1 numeric or NA")
+test(6102.26, frollapply(1:3, 2, sum, FUN.VALUE=1, fill=0L), c(0,3,5))
 
-# mirai backend for frollapply
+# mirai/fork/none parallel backend
 has.mirai = requireNamespace("mirai", quietly = TRUE) && requireNamespace("mori", quietly = TRUE)
 has.fork = .Platform$OS.type!="windows"
-
-# mirai/fork/none parallel
+par = getDTthreads() > 1L ## single thread never reaches a parallel backend
 ans = frollmean(1:1025, 5)
-if (has.mirai) test(6103.01,
+if (has.mirai && par) test(6103.01,
   frollapply(1:1025, 5, mean),
   ans,
   output = "frollapply running on mirai",
   notOutput = "fork",
   options = list(datatable.verbose = TRUE, datatable.frollapply.backend = "mirai"))
-test(6103.02,
+if (has.fork) test(6103.02,
   frollapply(1:1025, 5, mean),
   ans,
-  output = if (!has.fork) {
-    if (has.mirai) "mirai and mori are installed and will be used instead"
-    else "mirai and mori are not installed, runs single threaded"
-  } else "frollapply running on fork",
+  output = if (par) "frollapply running on fork" else "frollapply runs single threaded",
   options = list(datatable.verbose = TRUE, datatable.frollapply.backend = "fork"))
 test(6103.03,
   frollapply(1:1025, 5, mean),
@@ -2377,8 +2383,19 @@ test(6103.03,
   output = "frollapply runs single threaded",
   notOutput = "fork",
   options = list(datatable.verbose = TRUE, datatable.frollapply.backend = "none"))
+# windows: fork is an error, default is single threaded even when mirai is installed
+if (!has.fork) test(6103.04,
+  frollapply(1:1025, 5, mean),
+  error = "Fork is not available on windows",
+  options = list(datatable.frollapply.backend = "fork"))
+if (!has.fork) test(6103.05,
+  frollapply(1:1025, 5, mean),
+  ans,
+  output = "parallel backend not available on windows or positron.*frollapply runs single threaded",
+  notOutput = "running on mirai",
+  options = list(datatable.verbose = TRUE, datatable.frollapply.backend = NULL))
 
-# mirai and FUN.VALUE
+# backends and FUN.VALUE, on windows regular vector is used instead of shared vector, both messages have 'shared vector'
 if (has.mirai) test(6103.11,
   frollapply(1:1025, 5, mean, FUN.VALUE = double(1)),
   ans,
@@ -2392,7 +2409,7 @@ if (has.fork) test(6103.12,
 test(6103.13,
   frollapply(1:1025, 5, mean, FUN.VALUE = double(1)),
   ans,
-  output = "shared vector",
+  output = if (has.fork) "pre-allocate shared vector" else "shared vector is not available on windows",
   options = list(datatable.verbose = TRUE, datatable.frollapply.backend = "none"))
 
 # align and shmvec

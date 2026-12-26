@@ -166,6 +166,7 @@ static const R_CallMethodDef callMethods[] = {
     {"Cis_direct_child",              (DL_FUNC)&is_direct_child, -1},
     {"Cshm_map",                      (DL_FUNC)&shm_map, -1},
     {"Cshm_set",                      (DL_FUNC)&shm_set, -1},
+    {"Cshm_drop_name",                (DL_FUNC)&shm_drop_name, -1},
     {NULL,                            NULL, 0}};
 
 static const R_ExternalMethodDef externalMethods[] = {

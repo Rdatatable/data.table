@@ -29,3 +29,6 @@ shm_set = function(x, i, v) {
   #stopifnot(!anyNA(i), i >= 1, i <= length(x))
   invisible(.Call(Cshm_set, x, i, v))
 }
+
+# free by name
+shm_drop_name = function(x) invisible(.Call(Cshm_drop_name, x))

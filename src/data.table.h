@@ -398,6 +398,7 @@ SEXP copyCols(SEXP x, SEXP cols);
 void shmvec_init(DllInfo *dll);
 SEXP shm_map(SEXP name, SEXP n, SEXP create);
 SEXP shm_set(SEXP x, SEXP i, SEXP v);
+SEXP shm_drop_name(SEXP x);
 
 // functions called from R level .Call/.External and registered in init.c
 // these now live here to pass -Wstrict-prototypes, #5477

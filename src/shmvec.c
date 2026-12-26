@@ -2,13 +2,16 @@
 #include <R_ext/Altrep.h>   // altrep
 #ifdef _WIN32
 // shared vector is POSIX only for now, frollapply does not use it on windows
-SEXP shm_map(SEXP name, SEXP n_, SEXP create) { error("shared vector is not supported on windows"); }
-SEXP shm_set(SEXP x, SEXP i, SEXP v) { error("shared vector is not supported on windows"); }
+SEXP shm_map(SEXP name, SEXP n_, SEXP create) { error(_("shared vector is not supported on windows")); }
+SEXP shm_set(SEXP x, SEXP i, SEXP v) { error(_("shared vector is not supported on windows")); }
+SEXP shm_drop_name(SEXP x) { error(_("shared vector is not supported on windows")); }
 void shmvec_init(DllInfo *dll) {}
 #else
 #include <sys/mman.h>       // shm_open, mmap
 #include <fcntl.h>          // O_* flags passed to shm_open
 #include <unistd.h>         // ftruncate, close, getpid
+#include <errno.h>          // errno, EEXIST
+#include <string.h>         // strerror
 
 static R_altrep_class_t shmvec;
 #define PTR(x) ((double *) R_ExternalPtrAddr(R_altrep_data1(x)))
@@ -21,12 +24,25 @@ static size_t bytes(double n) {
 
 static void *seg_map(const char *nm, size_t sz, bool own) {
   int fd = shm_open(nm, own ? O_CREAT | O_EXCL | O_RDWR : O_RDWR, 0600);
-  if (fd < 0) return NULL;
-  if (own && ftruncate(fd, sz)) { close(fd); shm_unlink(nm); return NULL; }
-  void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  if (fd < 0 && own && errno == EEXIST) {
+    shm_unlink(nm);
+    fd = shm_open(nm, O_CREAT | O_EXCL | O_RDWR, 0600);
+  }
+  if (fd < 0) return NULL; // errno from shm_open
+  int err = 0;
+  if (own && ftruncate(fd, sz)) err = errno;
+#ifdef __linux__
+  if (!err && own) err = posix_fallocate(fd, 0, sz); // ftruncate only sets the size, allocate now to reserve all pages so lack of space is an error code here rather later
+#endif
+  void *p = MAP_FAILED;
+  if (!err) {
+    p = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED) err = errno;
+  }
   close(fd);
-  if (p == MAP_FAILED) {
+  if (err) {
     if (own) shm_unlink(nm);
+    errno = err; // close and shm_unlink may have changed it
     return NULL;
   }
   return p;
@@ -46,7 +62,10 @@ SEXP shm_map(SEXP name, SEXP n_, SEXP create) {
   double n = asReal(n_);
   int own = asLogical(create);
   void *p = seg_map(nm, bytes(n), own);
-  if (!p) internal_error(__func__, "shared vector '%s' could not be %s", nm, own ? "created" : "opened"); // nocov
+  if (!p) {
+    if (own) return R_NilValue; // could not create, e.g. not enough space in /dev/shm, caller falls back to regular vector
+    error(_("shared vector '%s' could not be opened: %s"), nm, strerror(errno)); // nocov
+  }
   // meta: length and pid for cleanup
   SEXP meta = PROTECT(allocVector(REALSXP, 2));
   REAL(meta)[0] = n; REAL(meta)[1] = own ? getpid() : 0;
@@ -59,10 +78,10 @@ SEXP shm_map(SEXP name, SEXP n_, SEXP create) {
 }
 
 SEXP shm_set(SEXP x, SEXP i, SEXP v) {
-  if (!R_altrep_inherits(x, shmvec)) error("x is not a shared vector");
-  if (!isReal(v)) error("v must be double");
+  if (!R_altrep_inherits(x, shmvec)) error(_("x is not a shared vector"));
+  if (!isReal(v)) error(_("v must be double"));
   const R_xlen_t n = XLENGTH(i), m = XLENGTH(v); //, nx = XLENGTH(x);
-  if (n && m != 1 && m != n) error("length(v) must be 1 or length(i)");
+  if (n && m != 1 && m != n) error(_("length(v) must be 1 or length(i)"));
   double *d = PTR(x);
   const double *vv = REAL_RO(v); // double(1) support only for now
   if (isInteger(i)) {
@@ -92,7 +111,19 @@ SEXP shm_set(SEXP x, SEXP i, SEXP v) {
       }
     }
   } else {
-    error("i must be integer or double");
+    error(_("i must be integer or double"));
+  }
+  return R_NilValue;
+}
+
+// removes the name from the system, memory stays mapped until every process unmaps it
+SEXP shm_drop_name(SEXP x) {
+  if (!R_altrep_inherits(x, shmvec)) error(_("x is not a shared vector"));
+  SEXP xp = R_altrep_data1(x);
+  double *m = REAL(R_ExternalPtrProtected(xp));
+  if ((int) m[1] == (int) getpid()) { // owner only
+    shm_unlink(CHAR(STRING_ELT(R_ExternalPtrTag(xp), 0)));
+    m[1] = 0; // finalizer will munmap only, never unlink a name that may have been re-used
   }
   return R_NilValue;
 }
