@@ -40,11 +40,11 @@ static void *seg_map(const char *nm, size_t sz, bool own) {
     if (p == MAP_FAILED) err = errno;
   }
   close(fd);
-  if (err) {
+  if (err) { // # nocov start
     if (own) shm_unlink(nm);
     errno = err; // close and shm_unlink may have changed it
     return NULL;
-  }
+  } // # nocov end
   return p;
 }
 static void seg_unmap(void *p, size_t sz, const char *nm, bool own) {
@@ -64,7 +64,7 @@ SEXP shm_map(SEXP name, SEXP n_, SEXP create) {
   void *p = seg_map(nm, bytes(n), own);
   if (!p) {
     if (own) return R_NilValue; // could not create, e.g. not enough space in /dev/shm, caller falls back to regular vector
-    error(_("shared vector '%s' could not be opened: %s"), nm, strerror(errno)); // nocov
+    error(_("shared vector '%s' could not be opened: %s"), nm, strerror(errno));
   }
   // meta: length and pid for cleanup
   SEXP meta = PROTECT(allocVector(REALSXP, 2));

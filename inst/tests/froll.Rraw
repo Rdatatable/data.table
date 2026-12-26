@@ -2440,6 +2440,8 @@ test(6104.17, frollapply(1:5, 2, g, a=1, b=stop("lazy")), error="lazy")
 # coverage: backend option and defaults
 test(6105.01, frollapply(1:5, 2, sum), error="frollapply backend not supported", options=list(datatable.frollapply.backend="foo"))
 if (!has.mirai) test(6105.02, frollapply(1:5, 2, sum), error="requires mirai and mori packages to be installed", options=list(datatable.frollapply.backend="mirai"))
+# mirai backend on input too short to run in parallel: backend setup is exercised without starting any mirai worker
+if (has.mirai) test(6105.021, frollapply(1:3, 2, sum), c(NA,3L,5L), options=list(datatable.frollapply.backend="mirai"))
 old.positron = Sys.getenv("POSITRON", unset=NA)
 Sys.setenv(POSITRON="1") ## default backend on positron is the same branch as on windows
 test(6105.03, frollapply(1:1025, 5, mean), ans,
@@ -2448,7 +2450,9 @@ test(6105.03, frollapply(1:1025, 5, mean), ans,
 if (is.na(old.positron)) Sys.unsetenv("POSITRON") else Sys.setenv(POSITRON=old.positron)
 
 # coverage: errors from FUN and lost workers
-if (test.mirai && par) test(6105.11, frollapply(1:1025, 5, function(x) stop("boom")), error="boom", options=list(datatable.frollapply.backend="mirai"))
+boom = function(x) stop("boom")
+environment(boom) = globalenv() ## otherwise the whole test environment is serialized to workers
+if (test.mirai && par) test(6105.11, frollapply(1:1025, 5, boom), error="boom", options=list(datatable.frollapply.backend="mirai"))
 
 # coverage: FUN.VALUE without shared vector, the code path used on windows
 x = as.double(1:1025); n = rep(5L, 1025L)

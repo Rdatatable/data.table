@@ -126,7 +126,7 @@ fixselfref = function(x) {
 }
 
 ## for users wanting to re-use mirai workers: daemons(4, .compute = data.table:::.frollapply_compute())
-.frollapply_compute = function() paste0("datatable.frollapply.compute.", Sys.getpid())
+.frollapply_compute = function() paste0("datatable.frollapply.compute.", Sys.getpid()) # nocov # nocov because mirai tests are disabled on nanonext <= 1.10.4 nanonext#367, remove nocov when nanonext update is on CRAN
 .positron = function() { ## switch from fork to mirai if run in positron
   identical(Sys.getenv("POSITRON"), "1")
 }
@@ -381,25 +381,29 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
       backend = "fork" # default
     }
   }
-  if (backend=="mirai") {
-    if (!has.mirai)
-      stopf("using 'datatable.frollapply.backend' set to 'mirai' requires mirai and mori packages to be installed")
-    use.fork = FALSE
-    use.mirai = use.parallel
-    err.collect = gettext("frollapply calling mirai::collect_mirai to collect results from sub processes raised an error.\n%s")
-    err.lost = gettext("frollapply internal call to mirai::collect_mirai raised a warning, results could be incomplete.\n%s")
-  } else if (backend=="none") {
-    use.fork = use.mirai = use.parallel = FALSE
-  } else if (backend=="fork") {
-    if (.Platform$OS.type=="windows")
-      stopf("Option datatable.frollapply.backend set to fork explicitly. Fork is not available on windows.")
-    use.fork = use.parallel
-    use.mirai = use.parallel && !use.fork && has.mirai
-    err.collect = gettext("frollapply calling parallel::mccollect to collect results from forked processes raised an error.\n%s")
-    err.lost = gettext("frollapply did not receive results from all forked processes, a process could have crashed or been killed.\n%s\nNote that nanonext 1.10.4 and older crashes forked processes once mirai or nanonext has been used in the same R session.")
-  } else {
+  if (!is.character(backend) || length(backend)!=1L || is.na(backend)) stopf("Option datatable.frollapply.backend must be one of 'fork', 'mirai', 'none'")
+  switch(backend,
+    mirai = {
+      if (!has.mirai)
+        stopf("using 'datatable.frollapply.backend' set to 'mirai' requires mirai and mori packages to be installed") # nocov # by default those are installed so this branch is not reached
+      use.fork = FALSE
+      use.mirai = use.parallel
+      err.collect = gettext("frollapply calling mirai::collect_mirai to collect results from sub processes raised an error.\n%s")
+      err.lost = gettext("frollapply internal call to mirai::collect_mirai raised a warning, results could be incomplete.\n%s")
+    },
+    none = {
+      use.fork = use.mirai = use.parallel = FALSE
+    },
+    fork = {
+      if (.Platform$OS.type=="windows")
+        stopf("Option datatable.frollapply.backend set to fork explicitly. Fork is not available on windows.") # nocov
+      use.fork = use.parallel
+      use.mirai = FALSE
+      err.collect = gettext("frollapply calling parallel::mccollect to collect results from forked processes raised an error.\n%s")
+      err.lost = gettext("frollapply did not receive results from all forked processes, a process could have crashed or been killed.\n%s\nNote that nanonext 1.10.4 and older crashes forked processes once mirai or nanonext has been used in the same R session.")
+    },
     stopf("frollapply backend not supported")
-  }
+  )
   if (verbose && !use.parallel)
     catf("frollapply running on single CPU thread\n")
 
@@ -439,7 +443,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
       if (!thislen) {
         ans[[(i-1L)*nn+j]] = vector(
           ### FUN.VALUE support
-          mode= if (is.null(out_type)) typeof(thisx) else out_type,
+          mode = out_type %||% typeof(thisx),
           length=0L)
         next
       }
@@ -470,13 +474,13 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
         thisans_name = shm_name()
         thisans = shm_double(thislen, thisans_name)
         ## could not create shared vector, most likely /dev/shm too small, use regular vector from now on
-        if (is.null(thisans)) {
+        if (is.null(thisans)) { # nocov start
           if (verbose)
             catf("frollapply could not allocate shared vector of length %d, regular vector will be used.\n", thislen)
           use.shm = FALSE
           thisans_name = NULL
           thisans = vector(out_type, thislen)
-        }
+        } # nocov end
         if (use.shm && !use.mirai) shm_drop_name(thisans) ## only mirai workers attach by name
         ## user can compare to their `address(frollapply(verbose=T))` to see if it matches.
         thisans_addr = address(thisans)
@@ -513,7 +517,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
               # nocov end
             })[["pid"]]
           }
-        } else if (use.mirai) {
+        } else if (use.mirai) { # nocov start # nocov because mirai tests are disabled on nanonext <= 1.10.4 nanonext#367, remove nocov when nanonext update is on CRAN
           .compute = .frollapply_compute()
           if (verbose)
             catf("frollapply running on mirai.compute=%s\n", .compute)
@@ -547,17 +551,17 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
             o_sgn = o_sgn, o_off = o_off,
             .args = list(tightFUN = tightFUN, cpy = cpy, setDTthreads = setDTthreads, .eval_into_shmvec = .eval_into_shmvec, shm_attach = shm_attach),
             .compute = .compute) ## datatable.frollapply.compute.PID
-          }
+          } # nocov end
         } else {
           internal_error("only fork and mirai should be valid at that point") # nocov
         }
         if (length(ansi)) {
-          if (!use.fork && !use.mirai) internal_error("only fork and mirai should be valid at that point") ## no point to raise it inside tryCatch so extra check here
+          if (!use.fork && !use.mirai) internal_error("only fork and mirai should be valid at that point") # nocov ## no point to raise it inside tryCatch so extra check here
           parallel.res = withCallingHandlers( ## collect results early to minimize time when user could raise SIGINT
             tryCatch(
               if (use.fork) parallel::mccollect(jobs) else if (use.mirai) mirai::collect_mirai(jobs),
               error = function(e) stopf(err.collect, e[["message"]]),
-              warning = function(w) stopf(err.lost, w[["message"]]) ## results are incomplete, never return them
+              warning = function(w) stopf(err.lost, w[["message"]]) # nocov ## results are incomplete, never return them
             ),
             interrupt = function(e) {
               # nocov start
@@ -581,12 +585,14 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
             ## check for any errors in FUN, warnings are silently ignored
             parallel_err_msg = function(e) {
               if (inherits(e, "miraiError"))  ## mirai
-                return(attr(e, "message", exact = TRUE))
+                return(attr(e, "message", exact = TRUE)) # nocov # nocov because mirai tests are disabled on nanonext <= 1.10.4 nanonext#367, remove nocov when nanonext update is on CRAN
               if (inherits(e, "try-error"))   ## parallel::mcparallel
                 return(attr(e, "condition", exact = TRUE)[["message"]])
+              # nocov start # nocov because mirai tests are disabled on nanonext <= 1.10.4 nanonext#367, remove nocov when nanonext update is on CRAN
               if (inherits(e, "errorValue"))  ## mirai internal
                 return(sprintf("mirai errorValue %d", as.integer(e)))
               paste(format(e), collapse = "\n")
+              # nocov end
             }
             stopf("frollapply received an error(s) when evaluating FUN:\n%s",
                   parallel_err_msg(parallel.res[parallel.err][[1L]]))
