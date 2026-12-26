@@ -2448,6 +2448,19 @@ test(6104.08, frollapply(x, n, sum, adaptive=TRUE, FUN.VALUE=double(1)), c(NA,NA
 g = function(v, a, b) a
 test(6104.17, frollapply(1:5, 2, g, a=1, b=stop("lazy")), error="lazy")
 
+# N=0 has an answer for every row, align must not shift or fill anything
+x = as.double(1:5)
+test(6104.21, frollapply(x, 0, length, align="left"), rep(0L, 5L))
+test(6104.22, frollapply(x, 0, length, align="center"), rep(0L, 5L))
+test(6104.23, frollapply(x, 0, length, align="left", FUN.VALUE=double(1)), rep(0, 5L))
+test(6104.24, frollapply(x, 0, length, align="left", FUN.VALUE=double(1)), rep(0, 5L), options=list(datatable.frollapply.shmvec=FALSE))
+test(6104.25, frollapply(x, c(0,2), length, align="left"), list(rep(0L, 5L), c(2L,2L,2L,2L,NA)))
+if (has.fork) { # result of FUN.VALUE must not stay shared with processes forked later
+  z = frollapply(as.double(1:8), 3, sum, FUN.VALUE=double(1))
+  parallel::mccollect(parallel::mcparallel({setnafill(list(z), fill=0); NULL}))
+  test(6104.31, z[1:2], c(NA_real_, NA_real_))
+}
+
 # coverage: backend option and defaults
 test(6105.01, frollapply(1:5, 2, sum), error="frollapply backend not supported", options=list(datatable.frollapply.backend="foo"))
 test(6105.011, frollapply(1:5, 2, sum), error="backend must be one of", options=list(datatable.frollapply.backend=123))

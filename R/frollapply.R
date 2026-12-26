@@ -641,7 +641,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
           stopf("frollapply received an error(s) when evaluating FUN:\n%s", h$err)
       }
       ## shmvec nobody attaches anymore
-      if (use.shm) shm_drop_name(thisans, private=TRUE) ## make it private so later forks cannot write into it
+      shm.private = !use.shm || isTRUE(shm_drop_name(thisans, private=TRUE)) ## make it private so later forks cannot write into it
 
       ## align
       if (leftadaptive) {
@@ -685,6 +685,12 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
         }
         ## FUN.VALUE no need extra processing, results are already in place in shmvec
       }
+      if (!shm.private) { # nocov start ## could not make it private: return a plain vector, and stop using shared vectors in this call
+        if (verbose)
+          catf("frollapply could not make shared vector private, copying to regular vector and using regular vectors from now on.\n")
+        thisans = copy(thisans)
+        use.shm = FALSE
+      } # nocov end
       ans[[thisansi]] = thisans
 
       ## simplify
