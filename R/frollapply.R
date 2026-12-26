@@ -173,6 +173,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
 
   align = match.arg(align)
   fun_arg = substitute(FUN)
+  if (is.character(FUN) && length(FUN)==1L) fun_arg = as.name(FUN) ## remap early for better detection of give.names=T
   FUN = match.fun(FUN)
   if (is.null(FUN.VALUE)) {
     out_type = NULL # to be taken from typeof(x)

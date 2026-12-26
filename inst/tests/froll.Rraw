@@ -2347,6 +2347,17 @@ test(6101.05, names(frollapply(list(1:3), 2, stats:::median, give.names = TRUE))
 test(6101.06, names(frollapply(list(1:3), 2, data.table, give.names = TRUE)), "V1_rolldata_table2")
 test(6101.07, names(frollapply(list(1:3), 2, function(x) x+1, give.names = TRUE)), "V1_rollapply2")
 test(6101.08, names(frollapply(list(1:3), 2, list(a=function(x) x+1)$a, give.names = TRUE)), "V1_rollapply2")
+test(6101.09, names(frollapply(list(1:3), 2, "sum", give.names = TRUE)), "V1_rollsum2") # FUN as a string is named like the function itself
+f = "sum"
+test(6101.10, names(frollapply(list(1:3), 2, f, give.names = TRUE)), "V1_rollsum2")
+wrap = function(x, f) frollapply(x, 2, f, give.names = TRUE)
+test(6101.11, names(wrap(list(1:3), "sum")), "V1_rollsum2")
+test(6101.12, unname(sapply(c("sum","mean"), function(fn) names(frollapply(list(1:3), 2, fn, give.names = TRUE)))), c("V1_rollsum2","V1_rollmean2"))
+test(6101.13, names(frollapply(list(1:3), 2, "data.table", give.names = TRUE)), "V1_rolldata_table2")
+test(6101.14, names(wrap(list(1:3), sum)), "V1_rollf2") # a function object passed through a wrapper gets the wrapper's argument name, one level substitute only
+test(6101.15, frollapply(list(1:3), 2, "sum", give.names = TRUE), frollapply(list(1:3), 2, sum, give.names = TRUE)) # string FUN gives the same values as the function
+test(6101.16, frollapply(list(1:3), 2, c("sum","mean"), give.names = TRUE), error="is not a function, character or symbol") # only a length 1 string is a function name
+rm(f, wrap)
 
 # FUN.VALUE memory optimization
 # 1025 to force fork threshold, up to 1024 disabled to single threaded
