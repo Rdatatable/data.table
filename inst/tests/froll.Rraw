@@ -2371,6 +2371,9 @@ test(6102.11, frollapply(integer(), 2, FUN=mean), integer(0))
 test(6102.12, frollapply(list(v1=integer(), v2=integer()), 2, FUN=mean), list(integer(0), integer(0)))
 test(6102.13, frollapply(integer(), 2, FUN=mean, FUN.VALUE=1.5), double(0))
 test(6102.14, frollapply(list(v1=integer(), v2=integer()), 2, FUN=mean, FUN.VALUE=1.5), list(double(0), double(0)))
+# check FUN(X[[1]]) results, and then decide on the type of loop, bare double or asReal()
+test(6102.15, frollapply(1:3, 2, function(x) c(x,x), FUN.VALUE = 1.5), error = "FUN must return a length 1 double")
+
 # FUN.VALUE and fill validation
 test(6102.21, frollapply(1:3, 2, sum, FUN.VALUE=1L), error="'FUN.VALUE' must be NULL or a length 1 double")
 test(6102.22, frollapply(1:3, 2, range, FUN.VALUE=double(2)), error="'FUN.VALUE' must be NULL or a length 1 double")
@@ -2510,6 +2513,7 @@ if (has.fork) {
   sx = shm_double(3, nm)
   test(6105.31, length(sx), 3L)
   test(6105.32, {shm_set(sx, 1:3, 0); shm_set(sx, c(1,3), 5); sx[]}, c(5,0,5)) ## double index, scalar value
+  test(6105.325, {shm_set(sx, 3:2, c(5,9)); sx[]}, c(5,9,5))                   ## integer index, vector value
   test(6105.33, {shm_set(sx, c(1,2), c(7,8)); sx[]}, c(7,8,5))                 ## double index, vector value
   test(6105.34, shm_set(sx, "a", 1), error="i must be integer or double")
   test(6105.35, shm_set(1, 1L, 1), error="x is not a shared vector")

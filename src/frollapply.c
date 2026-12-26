@@ -114,9 +114,8 @@ SEXP vapply2(
     // compute first iteration only, validate, and run dedicated loop
     SETCADR(call, ScalarInteger(x[0]));
     SEXP val = PROTECT(eval(call, rho));
-    if (XLENGTH(val) != 1 || !(isReal(val) || isInteger(val) || isLogical(val)))
-      error(_("FUN must return a length 1 double, got type '%s' of length %lld"),
-        type2char(TYPEOF(val)), (long long) XLENGTH(val));
+    if (!(isReal(val) || isInteger(val) || isLogical(val)) || XLENGTH(val) != 1) // type first, XLENGTH raises own error on NULL
+      error(_("FUN must return a length 1 double, got type '%s' of length %lld"), type2char(TYPEOF(val)), (long long) xlength(val));
     const bool dbl = isReal(val);
     if (dbl) { // fast path, no checks
       out[ii[0] - 1] = ((const double *) DATAPTR_RO(val))[0];
