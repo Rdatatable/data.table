@@ -30,14 +30,14 @@ static void *seg_map(const char *nm, size_t sz, bool own) {
   }
   if (fd < 0) return NULL; // errno from shm_open
   int err = 0;
-  if (own && ftruncate(fd, sz)) err = errno;
+  if (own && ftruncate(fd, sz)) err = errno; // # nocov
 #ifdef __linux__
   if (!err && own) err = posix_fallocate(fd, 0, sz); // ftruncate only sets the size, allocate now to reserve all pages so lack of space is an error code here rather later
 #endif
   void *p = MAP_FAILED;
   if (!err) {
     p = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (p == MAP_FAILED) err = errno;
+    if (p == MAP_FAILED) err = errno; // # nocov
   }
   close(fd);
   if (err) { // # nocov start
@@ -63,7 +63,7 @@ SEXP shm_map(SEXP name, SEXP n_, SEXP create) {
   int own = asLogical(create);
   void *p = seg_map(nm, bytes(n), own);
   if (!p) {
-    if (own) return R_NilValue; // could not create, e.g. not enough space in /dev/shm, caller falls back to regular vector
+    if (own) return R_NilValue; // # nocov # could not create, e.g. not enough space in /dev/shm, caller falls back to regular vector
     error(_("shared vector '%s' could not be opened: %s"), nm, strerror(errno));
   }
   // meta: length and pid for cleanup

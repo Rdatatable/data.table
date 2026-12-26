@@ -54,7 +54,9 @@
 
 15. `isoweek()` and `isoyear()` are much faster (e.g. 25x and 45x) by computing the result with date arithmetic instead of `format()`. Thanks @m-muecke for the PR.
 
-16. `frollapply(FUN.VALUE)` new argument that acts like a template type for rolling function results. It will reduce memory usage. Function has to be type stable and produce `double` type results. [#7891](https://github.com/Rdatatable/data.table/issues/7891)
+16. `frollapply()` improvements:
+    *   Gains an optional `mirai` parallel backend, in addition to the default fork-based one, [#7891](https://github.com/Rdatatable/data.table/issues/7891). It requires the `mirai` and `mori` packages and is never selected automatically. Enable it with `options(datatable.frollapply.backend="mirai")`. It makes parallel `frollapply()` possible on windows, where fork is not available. The same option also accepts `"fork"` and `"none"`. Note that it evaluates `FUN` in a separate R sessions.
+    *   New argument `FUN.VALUE` that acts like a template type for rolling function results. It will reduce memory usage. Function has to be type stable and produce `double` type results.
 
 ### BUG FIXES
 
