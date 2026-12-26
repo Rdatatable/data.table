@@ -366,7 +366,6 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
     }
   }
 
-  has.mirai = requireNamespace("mirai", quietly = TRUE) && requireNamespace("mori", quietly = TRUE)
   DTths0 = getDTthreads(FALSE)
   use.parallel = DTths0 > 1L
   backend = getOption("datatable.frollapply.backend") # fork will be default, after we ensure that explicitly set 'fork' is not nullified on positron.
@@ -384,6 +383,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
   if (!is.character(backend) || length(backend)!=1L || is.na(backend)) stopf("Option datatable.frollapply.backend must be one of 'fork', 'mirai', 'none'")
   switch(backend,
     mirai = {
+      has.mirai = requireNamespace("mirai", quietly = TRUE) && requireNamespace("mori", quietly = TRUE)
       if (!has.mirai)
         stopf("using 'datatable.frollapply.backend' set to 'mirai' requires mirai and mori packages to be installed") # nocov # by default those are installed so this branch is not reached
       use.fork = FALSE
