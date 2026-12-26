@@ -298,6 +298,7 @@ SEXP memcpyVectoradaptive(SEXP dest, SEXP src, SEXP offset, SEXP size);
 SEXP memcpyDTadaptive(SEXP dest, SEXP src, SEXP offset, SEXP size);
 SEXP copyAsGrowable(SEXP x);
 SEXP resizeVector(SEXP x, SEXP size);
+SEXP vapply2(SEXP X, SEXP OUT, SEXP I, SEXP rho);
 
 // nafill.c
 void nafillDouble(double *x, uint_fast64_t nx, unsigned int type, double fill, bool nan_is_na, ans_t *ans, bool verbose, uint_fast64_t limit);

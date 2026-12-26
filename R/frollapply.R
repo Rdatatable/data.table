@@ -131,16 +131,18 @@ fixselfref = function(x) {
   identical(Sys.getenv("POSITRON"), "1")
 }
 
-## helper to wrap evaluation and saving to memory in single function. We don't just use `[<-` because that causes extra copy on R side.
-.eval_into_shmvec = function(thisans, ii_th, tightFUN, FUN.VALUE, dest, thisx, thisn, sgn=1L, off=0L) {
+## internal, like vapply but evaluates into pre-allocates memory
+vapply2 = function(X, FUN, ..., OUT, I=X) invisible(.Call(Cvapply2, X, OUT, I, environment()))
+
+## evaluates on each worker and saves results into pre-allocated object
+.eval_into_shmvec = function(thisans, ii_th, tightFUN, dest, thisx, thisn, sgn=1L, off=0L) {
   ## ii_th is memory index and wont be validate for NA or in-range, for performance reasons, caller of .eval_into_shmvec must be aware of that
-  ## TODO: we could cut one extra copy if we re-implement vapply to allocated shmvec instead. New argument OUT can carry typeof so FUN.VALUE is not needed in this vapply modification. Moreover, this unlocks generic low overhead fork/mirai wrapper over R functions, that could possibly be used in multiple places.
-  shm_set(thisans,
-    off + sgn*ii_th, ## 'ii_th' + support of align => 'off + sgn*ii_th'
-    vapply(ii_th, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = dest, src = thisx, n = thisn))
+  vapply2(ii_th, tightFUN, dest = dest, src = thisx, n = thisn, OUT = thisans,
+    I = off + sgn*ii_th) ## 'ii_th' + support of align => 'off + sgn*ii_th'
   invisible(0L) # success return code
 }
 
+## this fun here helps not to carry frollapply frame into mirai workers
 .frollapply_tight = function(FUN, ..., adaptive, by.column, n0=FALSE) {
   force(FUN); list(...) ## force promises, an unforced promise would serialize together with the frame it was created in
   if (n0) function(i, dest, src, n) FUN(dest, ...)
@@ -512,7 +514,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
                 vapply(ii_th, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
               } else {
                 ## equivalent of thisans[ii_th] = vapply(ii_th, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
-                .eval_into_shmvec(thisans, ii_th, tightFUN, FUN.VALUE, cpy(w), thisx, thisn, o_sgn, o_off)
+                .eval_into_shmvec(thisans, ii_th, tightFUN, cpy(w), thisx, thisn, o_sgn, o_off)
               }
               # nocov end
             })[["pid"]]
@@ -541,7 +543,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
               } else {
                 thisans = shm_attach(thisans_name, thislen) ## attach in the worker, by name
                 # equivalent of thisans[ii_th] = vapply(ii_th, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
-                .eval_into_shmvec(thisans, ii_th, tightFUN, FUN.VALUE, cpy(w), thisx, thisn, o_sgn, o_off)
+                .eval_into_shmvec(thisans, ii_th, tightFUN, cpy(w), thisx, thisn, o_sgn, o_off)
               }
             },
             ii_th = ii[[th]], w = w, ## this copy happens once per worker, ii is all indexes for this worker
@@ -625,7 +627,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
               vapply(ansi, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
             } else {
               ## equivalent of thisans[ansi] = vapply(ansi, FUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), src = thisx, n = thisn)
-              .eval_into_shmvec(thisans, ii_th = ansi, tightFUN = tightFUN, FUN.VALUE = FUN.VALUE, dest = cpy(w), thisx = thisx, thisn = thisn, sgn = o_sgn, off = o_off)
+              .eval_into_shmvec(thisans, ii_th = ansi, tightFUN = tightFUN, dest = cpy(w), thisx = thisx, thisn = thisn, sgn = o_sgn, off = o_off)
               invisible(0L)
             },
             error = function(e) h$err = conditionMessage(e)
