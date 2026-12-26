@@ -130,7 +130,8 @@ SEXP vapply2(
         out[ii[k] - 1] = asReal(eval(call, rho));
       }
     }
+    UNPROTECT(1); // val
   }
-  UNPROTECT(1);
+  UNPROTECT(1); // call
   return R_NilValue;
 }
