@@ -238,11 +238,11 @@ system.time(for (i in 1:1e4) x[["v1"]])
   }
 }
 \section{Parallel backends}{
-  Function has two parallel backends. Default backend is fork-based, which uses base R \code{parallel} package. It is not available on windows and not used in positron, where the default is single threaded processing. Alternative backend is \code{mirai} that requires \code{mirai} and \code{mori} packages, those are not automatically installed. It is never selected automatically, to enable it use \code{options(datatable.frollapply.backend = "mirai")}. Be aware that \code{mirai} evaluates \code{FUN} in separate R sessions, where objects from the global environment and packages attached with \code{library} are not available, so use \code{pkg::fun} and pass extra objects via \code{\dots}. To disable parallelism use \code{options(datatable.frollapply.backend = "none")} or simply \code{setDTthreads(1)} which disables multithreading for all data.table operations, not just \code{frollapply}. Be aware that input <= 1024 long is throttled to single threaded processing. Use \code{options(datatable.verbose = TRUE)} to see extra information on which backend is being used.
+  Function has two parallel backends. Default backend is fork-based, which uses base R \code{parallel} package. It is not available on windows and not used in positron, where the default is single threaded processing. Alternative backend is \code{mirai} that requires \code{mirai} and \code{mori} packages, those are not automatically installed. It is never selected automatically, to enable it use \code{options(datatable.frollapply.backend = "mirai")}. Be aware that \code{mirai} evaluates \code{FUN} in separate R sessions, where objects from the global environment and packages attached with \code{library} are not available, so use \code{pkg::fun} and pass extra objects via \code{\dots}. To disable parallelism use \code{options(datatable.frollapply.backend = "none")} or simply \code{setDTthreads(1)} which disables multithreading for all data.table operations, not just \code{frollapply}. Be aware that input <= 1024 long is throttled to single threaded processing. Use \code{options(datatable.verbose = TRUE)} to see extra information on which backend is being used. Fork backend used after \code{mirai} (or \code{nanonext}) in the same R session requires \code{nanonext} newer than 1.10.4, older versions crash forked processes.
 }
 \section{Memory optimizations}{
   On fork-based parallel backend input is shared across threads. When using \code{mirai} we also use \code{mori} package so input can be shared between workers (threads).
-  As for the output of \code{FUN} calculations we can optimize its memory using \code{FUN.VALUE} argument. It currently supports only \code{double(1)} type, the answer is then always a double vector and \code{fill} has to be a length 1 numeric or \code{NA}. Internally it is implemented as shared memory vector (altrep class called \code{shmvec}) into which workers write their results directly. It works for fork, mirai and also for single threaded processing. It can cut memory requirements drastically. On windows, or when shared memory cannot be allocated, a normal double vector is used instead.
+  As for the output of \code{FUN} calculations we can optimize its memory using \code{FUN.VALUE} argument. It currently supports only \code{double(1)} type, the answer is then always a double vector and \code{fill} has to be a length 1 numeric or \code{NA}. Internally it is implemented as shared memory vector (altrep class called \code{shmvec}) into which workers write their results directly. It works for fork, mirai and also for single threaded processing. It can cut memory requirements drastically. On windows, or when shared memory cannot be allocated, a normal double vector is used instead. Using \code{options(datatable.frollapply.shmvec = FALSE} will force disable this optimization.
 }
 \note{
   Be aware that rolling functions operate on the physical order of input. If the intent is to roll values in a vector by a logical window, for example an hour, or a day, then one has to ensure that there are no gaps in the input, or use an adaptive rolling function to handle gaps, for which we provide helper function \code{\link{frolladapt}} to generate adaptive window size.
@@ -280,7 +280,9 @@ x = data.table(v1=rnorm(120), v2=rnorm(120))
 frollapply(x, 4, f, by.column=FALSE)
 
 ## mirai as parallel backend
-if (requireNamespace("mirai", quietly=TRUE) && requireNamespace("mori", quietly=TRUE)) {
+if (requireNamespace("mirai", quietly=TRUE) && requireNamespace("mori", quietly=TRUE) &&
+    ## nanonext 1.10.4 and older crashes forked processes once mirai was used in the R session
+    packageVersion("nanonext") > "1.10.4") {
   op = options(datatable.frollapply.backend = "mirai", datatable.verbose = TRUE)
   str(frollapply(1:1025, 5, mean))
   options(op)

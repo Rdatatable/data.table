@@ -194,9 +194,9 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
       )
     )
   ## ignore shmvec optimization on windows
-  use.shm = !is.null(out_type) && .Platform$OS.type != "windows"
+  use.shm = !is.null(out_type) && .Platform$OS.type != "windows" && !isFALSE(getOption("datatable.frollapply.shmvec"))
   if (verbose && !is.null(out_type) && !use.shm)
-    catf("frollapply FUN.VALUE shared vector is not available on windows, regular vector will be used.\n")
+    catf("frollapply FUN.VALUE shared vector is not available on windows or was disabled, regular vector will be used.\n")
   if (isTRUE(give.names))
     orig = list(N=N, adaptive=adaptive)
 
@@ -387,7 +387,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
     use.fork = FALSE
     use.mirai = use.parallel
     err.collect = gettext("frollapply calling mirai::collect_mirai to collect results from sub processes raised an error.\n%s")
-    warn.collect = gettext("frollapply internal call to mirai::collect_mirai raised a warning, FUN warnings should have been suppressed by parallel.\n%s")
+    err.lost = gettext("frollapply internal call to mirai::collect_mirai raised a warning, results could be incomplete.\n%s")
   } else if (backend=="none") {
     use.fork = use.mirai = use.parallel = FALSE
   } else if (backend=="fork") {
@@ -396,7 +396,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
     use.fork = use.parallel
     use.mirai = use.parallel && !use.fork && has.mirai
     err.collect = gettext("frollapply calling parallel::mccollect to collect results from forked processes raised an error.\n%s")
-    warn.collect = gettext("frollapply internal call to parallel::mccollect raised a warning, FUN warnings should have been suppressed by parallel.\n%s")
+    err.lost = gettext("frollapply did not receive results from all forked processes, a process could have crashed or been killed.\n%s\nNote that nanonext 1.10.4 and older crashes forked processes once mirai or nanonext has been used in the same R session.")
   } else {
     stopf("frollapply backend not supported")
   }
@@ -433,7 +433,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
       }
     }
     ## altrep pointer to shared memory, input of frollapply
-    thisx0 = mori::share(thisx)
+    if (use.mirai) thisx0 = mori::share(thisx)
     ## vectorized n
     for (j in seq_len(nn)) {
       if (!thislen) {
@@ -477,10 +477,10 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
           thisans_name = NULL
           thisans = vector(out_type, thislen)
         }
-        if (!use.mirai) shm_drop_name(thisans) ## only mirai workers attach by name
+        if (use.shm && !use.mirai) shm_drop_name(thisans) ## only mirai workers attach by name
         ## user can compare to their `address(frollapply(verbose=T))` to see if it matches.
         thisans_addr = address(thisans)
-        if (verbose)
+        if (use.shm && verbose)
           catf("frollapply uses FUN.VALUE to pre-allocate shared vector shmvec %s\n", thisans_addr)
       }
       if (use.parallel) { ## linux: fork|mirai, windows: mirai; getDTthreads()>1L, and then throttle using getDTthreadsC(thislen, TRUE)
@@ -557,9 +557,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
             tryCatch(
               if (use.fork) parallel::mccollect(jobs) else if (use.mirai) mirai::collect_mirai(jobs),
               error = function(e) stopf(err.collect, e[["message"]]),
-              warning = function(w) {
-                warningf(warn.collect, w[["message"]]) # nocov
-              }
+              warning = function(w) stopf(err.lost, w[["message"]]) ## results are incomplete, never return them
             ),
             interrupt = function(e) {
               # nocov start
@@ -605,7 +603,7 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
           } else {
             ## FUN.VALUE: num, parallel.res is 0|1 return code flag
             if (!all(parallel.res == 0L))
-              stopf("some workers had non-success return codes")
+              stopf("some workers had non-success return codes") # nocov
           }
         }
       } else { ## getDTthreads()==1L || backend=="none"

@@ -7,6 +7,13 @@ if (exists("test.data.table", .GlobalEnv, inherits=FALSE)) {
   require(data.table)
   test = data.table:::test
   froll = data.table:::froll
+  # shmvec
+  shm_name = data.table:::shm_name
+  shm_double = data.table:::shm_double
+  shm_attach = data.table:::shm_attach
+  shm_set = data.table:::shm_set
+  shm_drop_name = data.table:::shm_drop_name
+  Cshm_set = data.table:::Cshm_set
 }
 
 exact_NaN = identical(NA_real_+0, NA_real_)
@@ -2363,10 +2370,12 @@ test(6102.26, frollapply(1:3, 2, sum, FUN.VALUE=1, fill=0L), c(0,3,5))
 
 # mirai/fork/none parallel backend
 has.mirai = requireNamespace("mirai", quietly = TRUE) && requireNamespace("mori", quietly = TRUE)
+# nanonext 1.10.4 and older crashes forked processes once it has been used in the session (nanonext#367), mirai tests would break fork tests
+test.mirai = has.mirai && packageVersion("nanonext") > "1.10.4"
 has.fork = .Platform$OS.type!="windows"
 par = getDTthreads() > 1L ## single thread never reaches a parallel backend
 ans = frollmean(1:1025, 5)
-if (has.mirai && par) test(6103.01,
+if (test.mirai && par) test(6103.01,
   frollapply(1:1025, 5, mean),
   ans,
   output = "frollapply running on mirai",
@@ -2396,7 +2405,7 @@ if (!has.fork) test(6103.05,
   options = list(datatable.verbose = TRUE, datatable.frollapply.backend = NULL))
 
 # backends and FUN.VALUE, on windows regular vector is used instead of shared vector, both messages have 'shared vector'
-if (has.mirai) test(6103.11,
+if (test.mirai) test(6103.11,
   frollapply(1:1025, 5, mean, FUN.VALUE = double(1)),
   ans,
   output = "shared vector",
@@ -2427,3 +2436,65 @@ test(6104.08, frollapply(x, n, sum, adaptive=TRUE, FUN.VALUE=double(1)), c(NA,NA
 # no lazy evaluation in apply arguments
 g = function(v, a, b) a
 test(6104.17, frollapply(1:5, 2, g, a=1, b=stop("lazy")), error="lazy")
+
+# coverage: backend option and defaults
+test(6105.01, frollapply(1:5, 2, sum), error="frollapply backend not supported", options=list(datatable.frollapply.backend="foo"))
+if (!has.mirai) test(6105.02, frollapply(1:5, 2, sum), error="requires mirai and mori packages to be installed", options=list(datatable.frollapply.backend="mirai"))
+old.positron = Sys.getenv("POSITRON", unset=NA)
+Sys.setenv(POSITRON="1") ## default backend on positron is the same branch as on windows
+test(6105.03, frollapply(1:1025, 5, mean), ans,
+  output="parallel backend not available on windows or positron.*frollapply runs single threaded",
+  options=list(datatable.verbose=TRUE, datatable.frollapply.backend=NULL))
+if (is.na(old.positron)) Sys.unsetenv("POSITRON") else Sys.setenv(POSITRON=old.positron)
+
+# coverage: errors from FUN and lost workers
+if (test.mirai && par) test(6105.11, frollapply(1:1025, 5, function(x) stop("boom")), error="boom", options=list(datatable.frollapply.backend="mirai"))
+
+# coverage: FUN.VALUE without shared vector, the code path used on windows
+x = as.double(1:1025); n = rep(5L, 1025L)
+op = list(datatable.frollapply.shmvec=FALSE, datatable.frollapply.backend="none")
+test(6105.211, frollapply(x, 5, sum, FUN.VALUE=double(1)), frollsum(x, 5), output="regular vector will be used", options=c(op, list(datatable.verbose=TRUE)))
+test(6105.212, frollapply(x, 5, sum, FUN.VALUE=double(1), align="left"), frollsum(x, 5, align="left"), options=op)
+test(6105.213, frollapply(x, 5, sum, FUN.VALUE=double(1), align="center", fill=0), frollsum(x, 5, align="center", fill=0), options=op)
+test(6105.214, frollapply(x, n, sum, FUN.VALUE=double(1), adaptive=TRUE, align="left"), frollsum(x, 5, align="left"), options=op)
+test(6105.215, frollapply(x, 2000, sum, FUN.VALUE=double(1)), rep(NA_real_, 1025L), options=op)
+if (has.fork) {
+  op = list(datatable.frollapply.shmvec=FALSE, datatable.frollapply.backend="fork")
+  test(6105.221, frollapply(x, 5, sum, FUN.VALUE=double(1)), frollsum(x, 5), output="regular vector will be used", options=c(op, list(datatable.verbose=TRUE)))
+  test(6105.222, frollapply(x, 5, sum, FUN.VALUE=double(1), align="left"), frollsum(x, 5, align="left"), options=op)
+  test(6105.223, frollapply(x, 5, sum, FUN.VALUE=double(1), align="center", fill=0), frollsum(x, 5, align="center", fill=0), options=op)
+  test(6105.224, frollapply(x, n, sum, FUN.VALUE=double(1), adaptive=TRUE, align="left"), frollsum(x, 5, align="left"), options=op)
+  test(6105.225, frollapply(x, 2000, sum, FUN.VALUE=double(1)), rep(NA_real_, 1025L), options=op)
+}
+if (test.mirai) {
+  op = list(datatable.frollapply.shmvec=FALSE, datatable.frollapply.backend="mirai")
+  test(6105.231, frollapply(x, 5, sum, FUN.VALUE=double(1)), frollsum(x, 5), output="regular vector will be used", options=c(op, list(datatable.verbose=TRUE)))
+  test(6105.232, frollapply(x, 5, sum, FUN.VALUE=double(1), align="left"), frollsum(x, 5, align="left"), options=op)
+  test(6105.233, frollapply(x, 5, sum, FUN.VALUE=double(1), align="center", fill=0), frollsum(x, 5, align="center", fill=0), options=op)
+  test(6105.234, frollapply(x, n, sum, FUN.VALUE=double(1), adaptive=TRUE, align="left"), frollsum(x, 5, align="left"), options=op)
+  test(6105.235, frollapply(x, 2000, sum, FUN.VALUE=double(1)), rep(NA_real_, 1025L), options=op)
+}
+
+# coverage: shmvec internals
+if (has.fork) {
+  nm = shm_name()
+  sx = shm_double(3, nm)
+  test(6105.31, length(sx), 3L)
+  test(6105.32, {shm_set(sx, 1:3, 0); shm_set(sx, c(1,3), 5); sx[]}, c(5,0,5)) ## double index, scalar value
+  test(6105.33, {shm_set(sx, c(1,2), c(7,8)); sx[]}, c(7,8,5))                 ## double index, vector value
+  test(6105.34, shm_set(sx, "a", 1), error="i must be integer or double")
+  test(6105.35, shm_set(1, 1L, 1), error="x is not a shared vector")
+  test(6105.36, .Call(Cshm_set, sx, 1L, 1L), error="v must be double")
+  test(6105.37, .Call(Cshm_set, sx, 1:2, c(1,2,3)), error="length(v) must be 1 or length(i)", fixed=TRUE)
+  test(6105.38, shm_drop_name(1), error="x is not a shared vector")
+  sy = shm_attach(nm, 3) ## same memory attached by name
+  test(6105.39, sy[], c(7,8,5))
+  test(6105.40, {shm_drop_name(sy); file.exists(file.path("/dev/shm", substring(nm, 2L))) || !file.exists("/dev/shm")}, TRUE) ## not the owner, name is kept
+  sz = shm_double(3, nm) ## name already exists, stale name is replaced
+  test(6105.41, {shm_set(sz, 1:3, 1); c(sz[1L], sx[1L])}, c(1,7))
+  shm_drop_name(sz); shm_drop_name(sx)
+  test(6105.42, shm_attach(nm, 3), error="could not be opened")
+  test(6105.43, length(shm_double(0)), 0L)
+  rm(sx, sy, sz)
+  invisible(gc())
+}
