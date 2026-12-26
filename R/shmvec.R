@@ -31,4 +31,4 @@ shm_set = function(x, i, v) {
 }
 
 # free by name
-shm_drop_name = function(x) invisible(.Call(Cshm_drop_name, x))
+shm_drop_name = function(x, private=FALSE) invisible(.Call(Cshm_drop_name, x, private))

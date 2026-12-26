@@ -481,7 +481,6 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
           thisans_name = NULL
           thisans = vector(out_type, thislen)
         } # nocov end
-        if (use.shm && !use.mirai) shm_drop_name(thisans) ## only mirai workers attach by name
         ## user can compare to their `address(frollapply(verbose=T))` to see if it matches.
         thisans_addr = address(thisans)
         if (use.shm && verbose)
@@ -641,13 +640,13 @@ frollapply = function(X, N, FUN, ..., FUN.VALUE=NULL, by.column=TRUE, fill=NA, a
           stopf("frollapply received an error(s) when evaluating FUN:\n%s", h$err)
       }
       ## shmvec nobody attaches anymore
-      if (use.shm) shm_drop_name(thisans)
+      if (use.shm) shm_drop_name(thisans, private=TRUE) ## make it private so later forks cannot write into it
 
       ## align
       if (leftadaptive) {
         ansmask = rev(ansmask)
         ansi = which(ansmask)
-      } else if (align!="right") { ## must be non-adaptive bc adaptive don't support align=center
+      } else if (align!="right" && thisn) { ## must be non-adaptive bc adaptive don't support align=center # thisn protects when N=0 with align="left"
         ansmask = shift(ansmask, if (align=="left") 1L-thisn else -floor(thisn/2L), fill=FALSE, type="shift")
         ansi = which(ansmask)
       }

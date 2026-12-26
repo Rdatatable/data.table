@@ -1,10 +1,16 @@
+#ifndef _WIN32
+#  if !defined(_POSIX_C_SOURCE) || _POSIX_C_SOURCE < 200809L
+#    undef _POSIX_C_SOURCE
+#    define _POSIX_C_SOURCE 200809L // posix_fallocate, shm_open, ftruncate are POSIX, not standard C
+#  endif
+#endif
 #include "data.table.h"
 #include <R_ext/Altrep.h>   // altrep
 #ifdef _WIN32
 // shared vector is POSIX only for now, frollapply does not use it on windows
 SEXP shm_map(SEXP name, SEXP n_, SEXP create) { error(_("shared vector is not supported on windows")); }
 SEXP shm_set(SEXP x, SEXP i, SEXP v) { error(_("shared vector is not supported on windows")); }
-SEXP shm_drop_name(SEXP x) { error(_("shared vector is not supported on windows")); }
+SEXP shm_drop_name(SEXP x, SEXP priv) { error(_("shared vector is not supported on windows")); }
 void shmvec_init(DllInfo *dll) {}
 #else
 #include <sys/mman.h>       // shm_open, mmap
@@ -117,15 +123,28 @@ SEXP shm_set(SEXP x, SEXP i, SEXP v) {
 }
 
 // removes the name from the system, memory stays mapped until every process unmaps it
-SEXP shm_drop_name(SEXP x) {
+// call it when parallel workers loop is done
+// priv=T changes to MAP_PRIVATE in-place so that processes forked later get ordinary copy-on-write behavior instead of writing into the parent's vector.
+SEXP shm_drop_name(SEXP x, SEXP priv) {
   if (!R_altrep_inherits(x, shmvec)) error(_("x is not a shared vector"));
   SEXP xp = R_altrep_data1(x);
   double *m = REAL(R_ExternalPtrProtected(xp));
-  if ((int) m[1] == (int) getpid()) { // owner only
-    shm_unlink(CHAR(STRING_ELT(R_ExternalPtrTag(xp), 0)));
-    m[1] = 0; // finalizer will munmap only, never unlink a name that may have been re-used
+  bool done = false;
+  if ((int) m[1] == (int) getpid()) { // runs only for main thread xp$meta: length and pid for cleanup
+    const char *nm = CHAR(STRING_ELT(R_ExternalPtrTag(xp), 0)); // key
+    if (asLogical(priv) == TRUE) {
+      int fd = shm_open(nm, O_RDWR, 0600); // reopen by name, before unlinking
+      if (fd >= 0) {
+        // remap to private
+        done = mmap(R_ExternalPtrAddr(xp), bytes(m[0]), PROT_READ | PROT_WRITE,
+                    MAP_PRIVATE | MAP_FIXED, fd, 0) != MAP_FAILED;
+        close(fd);
+      }
+    }
+    shm_unlink(nm);
+    m[1] = 0; // set pid
   }
-  return R_NilValue;
+  return ScalarLogical(done); // private vector flag
 }
 
 static R_xlen_t shmvec_length(SEXP x) { return LEN(x); }
