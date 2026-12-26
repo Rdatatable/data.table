@@ -98,3 +98,39 @@ SEXP resizeVector(SEXP x, SEXP size) {
   R_resizeVector(x, newlen);
   return x;
 }
+
+// vapply writing directly into pre-allocated memory by index, this usually run once per worker
+SEXP vapply2(
+  SEXP X, // X is integer index
+  SEXP OUT, // pre-allocated double OUT
+  SEXP I, // for align left|center: I = off + sgn*ii_th
+  SEXP rho // carry FUN and ...
+) {
+  const int *x = INTEGER_RO(X), *ii = INTEGER_RO(I);
+  const R_xlen_t n = XLENGTH(X);
+  double *out = REAL(OUT);
+  SEXP call = PROTECT(lang3(install("FUN"), R_NilValue, R_DotsSymbol)); // evaluated in frame of R's vapply2
+  if (n > 0) {
+    // compute first iteration only, validate, and run dedicated loop
+    SETCADR(call, ScalarInteger(x[0]));
+    SEXP val = PROTECT(eval(call, rho));
+    if (!(isReal(val) || isInteger(val) || isLogical(val)) || XLENGTH(val) != 1) // type first, XLENGTH raises own error on NULL
+      error(_("FUN must return a length 1 double, got type '%s' of length %lld"), type2char(TYPEOF(val)), (long long) xlength(val));
+    const bool dbl = isReal(val);
+    if (dbl) { // fast path, no checks
+      out[ii[0] - 1] = ((const double *) DATAPTR_RO(val))[0];
+      for (R_xlen_t k = 1; k < n; k++) {
+        SETCADR(call, ScalarInteger(x[k])); // current iteration index that FUN
+        out[ii[k] - 1] = ((const double *) DATAPTR_RO(eval(call, rho)))[0];
+      }
+    } else { // coerce from integer or logical
+      out[ii[0] - 1] = asReal(val);
+      for (R_xlen_t k = 1; k < n; k++) {
+        SETCADR(call, ScalarInteger(x[k]));
+        out[ii[k] - 1] = asReal(eval(call, rho));
+      }
+    }
+  }
+  UNPROTECT(1);
+  return R_NilValue;
+}

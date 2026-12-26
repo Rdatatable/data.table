@@ -6,7 +6,7 @@
   Fast rolling user-defined function (\emph{UDF}) to calculate on a sliding window. Experimental. Please read, at least, \emph{caveats} section below. For "time-aware" (irregularly spaced time series) rolling function see \code{\link{frolladapt}}.
 }
 \usage{
-  frollapply(X, N, FUN, \dots, by.column=TRUE, fill=NA,
+  frollapply(X, N, FUN, \dots, FUN.VALUE = NULL, by.column=TRUE, fill=NA,
     align=c("right","left","center"), adaptive=FALSE, partial=FALSE,
     give.names=FALSE, simplify=TRUE, x, n)
 }
@@ -15,12 +15,13 @@
   \item{N}{ Integer, non-negative, non-NA, rolling window size. This is the \emph{total} number of included values in aggregate function. In case of an adaptive rolling function window size has to be provided as a vector for each individual value of \code{X}. It supports vectorized input, then it needs to be a vector, or in case of an adaptive rolling a \code{list} of vectors. }
   \item{FUN}{ The function to be applied on subsets of \code{X}. }
   \item{\dots}{ Extra arguments passed to \code{FUN}. Note that argument names passed to \dots should not overlap with arguments of \code{frollapply}. }
+  \item{FUN.VALUE}{ \code{typeof(FUN.VALUE)} will be used to allocate vector for the results of \code{FUN} computation. Experimental, only \code{double(1)} supported as of now. Example value \code{double(1)} or \code{1.5}. Using it disables \code{simplify} argument. }
   \item{by.column}{ Logical. When \code{TRUE} (default) then \code{X} of types list/data.frame/data.table is treated as vectorized input rather an object to apply rolling window on. Setting to \code{FALSE} allows rolling window to be applied on multiple variables, using data.frame, data.table or a list, as a whole. For details see \emph{\code{by.column} argument} section below. }
   \item{fill}{ An object; value to pad by for an incomplete window iteration. Defaults to \code{NA}. When \code{partial=TRUE} this argument is ignored. }
   \item{align}{ Character, specifying the "alignment" of the rolling window, defaulting to \code{"right"}. For details see \code{\link{froll}}. }
   \item{adaptive}{ Logical, default \code{FALSE}. Should the rolling function be calculated adaptively? For details see \code{\link{froll}}. }
   \item{partial}{ Logical, default \code{FALSE}. Should the rolling window size(s) provided in \code{N} be trimmed to available observations? For details see \code{\link{froll}}. }
-  \item{give.names}{ Logical or character vector, default \code{FALSE}. When \code{TRUE}, names are automatically generated corresponding to names of \code{X} and names of \code{N}. A character vector supplies the output names directly. If the answer is an atomic vector, then the argument is ignored, see examples. }
+  \item{give.names}{ Logical or character vector, default \code{FALSE}. When \code{TRUE}, names are automatically generated corresponding to names of \code{X}, names of \code{N} and \code{FUN} (strip namespace in \code{::}, \code{:::} calls, replace dots with underscore, fallback to \code{"apply"}). A character vector supplies the output names directly. If the answer is an atomic vector, then the argument is ignored, see examples. }
   \item{simplify}{ Logical or a function. When \code{TRUE} (default) then internal \code{simplifylist} function is applied on a list storing results of all computations. When \code{FALSE} then list is returned without any post-processing. Argument can take a function as well, then the function is applied to a list that would have been returned when \code{simplify=FALSE}. If results are not automatically simplified when \code{simplify=TRUE} then, for backward compatibility, one should use \code{simplify=FALSE} explicitly. See \emph{\code{simplify} argument} section below for details. }
   \item{x}{ Deprecated, use \code{X} instead. }
   \item{n}{ Deprecated, use \code{N} instead. }
@@ -236,6 +237,13 @@ system.time(for (i in 1:1e4) x[["v1"]])
     Until September 2025 all the multithreaded code in data.table was using \emph{OpenMP}. It can be used only in C language and it has very low overhead. Unfortunately it could not be applied in \code{frollapply} because to evaluate UDF from C code one has to call R's C api that is not thread safe (can be run only from single threaded C code). Therefore \code{frollapply} uses \code{\link[parallel]{parallel-package}}, which is included in base R, to provide parallelism at the R language level. It uses \emph{fork} parallelism, which has low overhead as well (unless results of computation are big in size which is not an issue for rolling statistics). \emph{Fork} is not available on Windows OS. See \emph{caveats} section for limitations caused by using this optimization.
   }
 }
+\section{Parallel backends}{
+  Function has two parallel backends. Default backend is fork-based, which uses base R \code{parallel} package. It is not available on windows and not used in positron, where the default is single threaded processing. Alternative backend is \code{mirai} that requires \code{mirai} and \code{mori} packages, those are not automatically installed. It is never selected automatically, to enable it use \code{options(datatable.frollapply.backend = "mirai")}. Be aware that \code{mirai} evaluates \code{FUN} in separate R sessions, where objects from the global environment and packages attached with \code{library} are not available, so use \code{pkg::fun} and pass extra objects via \code{\dots}. To disable parallelism use \code{options(datatable.frollapply.backend = "none")} or simply \code{setDTthreads(1)} which disables multithreading for all data.table operations, not just \code{frollapply}. Be aware that input <= 1024 long is throttled to single threaded processing. Use \code{options(datatable.verbose = TRUE)} to see extra information on which backend is being used. Fork backend used after \code{mirai} (or \code{nanonext}) in the same R session requires \code{nanonext} newer than 1.10.4, older versions crash forked processes.
+}
+\section{Memory optimizations}{
+  On fork-based parallel backend input is shared across threads. When using \code{mirai} we also use \code{mori} package so input can be shared between workers (threads).
+  As for the output of \code{FUN} calculations we can optimize its memory using \code{FUN.VALUE} argument. It currently supports only \code{double(1)} type, the answer is then always a double vector and \code{fill} has to be a length 1 numeric or \code{NA}. Internally it is implemented as shared memory vector (altrep class called \code{shmvec}) into which workers write their results directly. It works for fork, mirai and also for single threaded processing. It can cut memory requirements drastically. On windows, or when shared memory cannot be allocated, a normal double vector is used instead. Using \code{options(datatable.frollapply.shmvec = FALSE)} will force disable this optimization.
+}
 \note{
   Be aware that rolling functions operate on the physical order of input. If the intent is to roll values in a vector by a logical window, for example an hour, or a day, then one has to ensure that there are no gaps in the input, or use an adaptive rolling function to handle gaps, for which we provide helper function \code{\link{frolladapt}} to generate adaptive window size.
 }
@@ -252,6 +260,10 @@ x = list(data1 = 1:10, data2 = 10:1)
 n = c(small = 3, big = 4)
 frollapply(x, n, sum, give.names=TRUE)
 
+## FUN.VALUE can reduce memory footprint, speed up, and force a type
+class(frollapply(1:3, 2, sum))
+class(frollapply(1:3, 2, sum, FUN.VALUE = double(1L)))
+
 ## by.column=FALSE
 x = as.data.table(iris)
 flow = function(x) {
@@ -266,6 +278,15 @@ x[, "flow" := frollapply(.(Sepal.Length, Sepal.Width), 2L, flow, by.column=FALSE
 f = function(x) coef(lm(v2 ~ v1, data=x))
 x = data.table(v1=rnorm(120), v2=rnorm(120))
 frollapply(x, 4, f, by.column=FALSE)
+
+## mirai as parallel backend
+if (requireNamespace("mirai", quietly=TRUE) && requireNamespace("mori", quietly=TRUE) &&
+    ## nanonext 1.10.4 and older crashes forked processes once mirai was used in the R session
+    packageVersion("nanonext") > "1.10.4") {
+  op = options(datatable.frollapply.backend = "mirai", datatable.verbose = TRUE)
+  str(frollapply(1:1025, 5, mean))
+  options(op)
+}
 }
 \seealso{
   \code{\link{froll}}, \code{\link{frolladapt}}, \code{\link{shift}}, \code{\link{data.table}}, \code{\link{setDTthreads}}

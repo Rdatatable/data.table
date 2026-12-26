@@ -14,6 +14,8 @@
 
 4. `is.numeric()` now returns `FALSE` for `IDate` and `ITime`, since these classes don't support arbitrary numeric operations, [#7746](https://github.com/Rdatatable/data.table/issues/7746). Thanks @aitap for the report and fix.
 
+5. `frollapply(give.names=TRUE)` is now smarter in getting function names, it will `substitute(FUN)` and resolve name dynamically where possible. `frollapply(FUN=sum, give.names=TRUE)` produces `rollsum`, not `rollapply`. If you used `give.names=TRUE` then you are likely to be affected. [#7891](https://github.com/Rdatatable/data.table/issues/7891)
+
 ### NEW FEATURES
 
 1. `nafill()`, `setnafill()` extended to work on logical, factor and character vectors (part of [#3992](https://github.com/Rdatatable/data.table/issues/3992)). Includes support for `Date`, `IDate`, `POSIXct` and character vectors. Thanks @jangorecki for the request and @jangorecki, @MichaelChirico and @ben-schwen for the PRs.
@@ -51,6 +53,10 @@
 14. `melt()` is faster on large inputs when `measure.vars` is a list with `variable.factor=FALSE` (e.g. 3x) or uses `measure()` (e.g. 2x). Thanks @m-muecke for the PR.
 
 15. `isoweek()` and `isoyear()` are much faster (e.g. 25x and 45x) by computing the result with date arithmetic instead of `format()`. Thanks @m-muecke for the PR.
+
+16. `frollapply()` improvements:
+    *   Gains an optional `mirai` parallel backend, in addition to the default fork-based one, [#7891](https://github.com/Rdatatable/data.table/issues/7891). It requires the `mirai` and `mori` packages and is never selected automatically. Enable it with `options(datatable.frollapply.backend="mirai")`. It makes parallel `frollapply()` possible on windows, where fork is not available. The same option also accepts `"fork"` and `"none"`. Note that it evaluates `FUN` in a separate R sessions.
+    *   New argument `FUN.VALUE` that acts like a template type for rolling function results. It will reduce memory usage. Function has to be type stable and produce `double` type results.
 
 ### BUG FIXES
 
