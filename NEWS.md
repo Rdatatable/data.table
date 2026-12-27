@@ -104,6 +104,8 @@
 
 25. When writing a zero-row table into a compressed file, `fwrite()` no longer forgets the `gzip` trailer, [#7997](https://github.com/Rdatatable/data.table/issues/7997). Thanks to @Auxes1s for the report and @aitap for the fix.
 
+26. `froll*()` functions with `n=0` and `align="left"` no longer write out of bounds, which returned a wrong first value and could crash R, [#8006](https://github.com/Rdatatable/data.table/issues/8006). `frollapply()` also returned a wrong first value for the same input. Thanks to @Anshv784 for the report and fix.
+
 ### Notes
 
 1. {data.table} now depends on R 3.5.0 (2018).
