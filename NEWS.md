@@ -57,6 +57,8 @@
 16. `frollapply()` improvements:
     *   Gains an optional `mirai` parallel backend, in addition to the default fork-based one, [#7891](https://github.com/Rdatatable/data.table/issues/7891). It requires the `mirai` and `mori` packages and is never selected automatically. Enable it with `options(datatable.frollapply.backend="mirai")`. It makes parallel `frollapply()` possible on windows, where fork is not available. The same option also accepts `"fork"` and `"none"`. Note that it evaluates `FUN` in a separate R sessions.
     *   New argument `FUN.VALUE` that acts like a template type for rolling function results. It will reduce memory usage. Function has to be type stable and produce `double` type results.
+    *   `give.names=TRUE` is now smarter in getting function names, it will `substitute(FUN)` and resolve name dynamically where possible.
+
 
 ### BUG FIXES
 
