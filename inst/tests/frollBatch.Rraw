@@ -41,6 +41,20 @@ rollfun = function(x, n, FUN, fill=NA_real_, na.rm=FALSE, nf.rm=FALSE, partial=F
   }
   ans
 }
+## frollapply variants: all parallel backends, with and without FUN.VALUE
+test.mirai = requireNamespace("mirai", quietly=TRUE) && requireNamespace("mori", quietly=TRUE) && packageVersion("nanonext") > "1.10.4"
+backends = c("none", if (.Platform$OS.type!="windows") "fork", if (test.mirai) "mirai")
+test_frollapply = function(y, context, ...) {
+  setDTthreads(throttle=500L) ## inputs here are ~1e3 long, default throttle 1024 would run them all single threaded
+  on.exit(setDTthreads(throttle=1024L))
+  for (backend in backends) for (FUN.VALUE in list(NULL, double(1))) {
+    num <<- num + 0.0001
+    test(num, ignore.warning="no non-missing arguments",
+         frollapply(..., FUN.VALUE=FUN.VALUE), y,
+         options=list(datatable.frollapply.backend=backend),
+         context=sprintf("%s\tbackend=%s\tFUN.VALUE=%s", context, backend, if (is.null(FUN.VALUE)) "NULL" else "double(1)"))
+  }
+}
 base_compare = function(x, n, funs=c("mean","sum","max","min","prod","median","var","sd"), algos=c("fast","exact")) {
   num.step = 0.0001
   for (fun in funs) {
@@ -62,11 +76,10 @@ base_compare = function(x, n, funs=c("mean","sum","max","min","prod","median","v
                    context=sprintf("fun=%s\tna.rm=$s\tfill=%s\tpartial=%s\thas.nf=%s\talgo=%s", fun, na.rm, fill, partial, has.nf, algo))
             }
           }
-          num <<- num + num.step
-          test(num, ignore.warning="no non-missing arguments",
-               frollapply(x, n, FUN=match.fun(fun), fill=fill, na.rm=na.rm, partial=partial),
-               froll(fun, x, n, fill=fill, na.rm=na.rm, partial=partial),
-               context=sprintf("fun=%s\tna.rm=$s\tfill=%s\tpartial=%s", fun, na.rm, fill, partial))
+          test_frollapply( ## tests up to 3 backends and 2 FUN.VALUE; iterates num.step
+            froll(fun, x, n, fill=fill, na.rm=na.rm, partial=partial),
+            sprintf("fun=%s\tna.rm=%s\tfill=%s\tpartial=%s", fun, na.rm, fill, partial),
+            x, n, FUN=match.fun(fun), fill=fill, na.rm=na.rm, partial=partial)
         }
       }
     }
@@ -146,11 +159,10 @@ if (requireNamespace("zoo", quietly=TRUE)) {
                        context=sprintf("fun=%s\talign=%s\tna.rm=$s\tfill=%s\tpartial=%s\thas.nf=%s\talgo=%s", fun, align, na.rm, fill, partial, has.nf, algo))
                 }
               }
-              num <<- num + num.step
-              test(num, ignore.warning="no non-missing arguments",
-                   frollapply(x, n, FUN=fun, fill=fill, align=align, na.rm=na.rm, partial=partial),
-                   froll(fun, x, n, align=align, fill=fill, na.rm=na.rm, partial=partial),
-                   context=sprintf("fun=%s\talign=%s\tna.rm=$s\tfill=%s\tpartial=%s", fun, align, na.rm, fill, partial))
+              test_frollapply( ## tests up to 3 backends and 2 FUN.VALUE; iterates num.step
+                froll(fun, x, n, align=align, fill=fill, na.rm=na.rm, partial=partial),
+                sprintf("fun=%s\talign=%s\tna.rm=%s\tfill=%s\tpartial=%s", fun, align, na.rm, fill, partial),
+                x, n, FUN=fun, fill=fill, align=align, na.rm=na.rm, partial=partial)
             }
           }
         }
@@ -241,11 +253,10 @@ afun_compare = function(x, n, funs=c("mean","sum","max","min","prod","median","v
               }
             }
           }
-          num <<- num + num.step
-          test(num, ignore.warning="no non-missing arguments",
-               frollapply(x, n, FUN=match.fun(fun), fill=fill, na.rm=na.rm, adaptive=TRUE, align=align),
-               froll(fun, x, n, fill=fill, na.rm=na.rm, adaptive=TRUE, align=align),
-               context=sprintf("fun=%s\talign=%s\tna.rm=$s\tfill=%s", fun, align, na.rm, fill))
+          test_frollapply(
+            froll(fun, x, n, fill=fill, na.rm=na.rm, adaptive=TRUE, align=align),
+            sprintf("fun=%s\talign=%s\tna.rm=%s\tfill=%s", fun, align, na.rm, fill),
+            x, n, FUN=match.fun(fun), fill=fill, na.rm=na.rm, adaptive=TRUE, align=align)
         }
       }
     }
@@ -329,4 +340,4 @@ x = makeNA(rnorm(1e3+1), nf=TRUE); n = sample(51, length(x), TRUE)
 afun_compare(x, n)
 x = makeNA(rnorm(1e3), nf=TRUE); n = sample(0:49, length(x), TRUE)
 afun_compare(x, n)
-rm(num)
+rm(num, backends, test.mirai, test_frollapply)
