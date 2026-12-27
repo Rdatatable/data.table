@@ -7,7 +7,7 @@ if (exists("test.data.table", .GlobalEnv, inherits=FALSE)) {
   require(data.table)
   test = data.table:::test
   froll = data.table:::froll
-  frollapply_compute = data.table:::frollapply_compute
+  .frollapply_compute = data.table:::.frollapply_compute
   # shmvec
   shm_name = data.table:::shm_name
   shm_double = data.table:::shm_double
