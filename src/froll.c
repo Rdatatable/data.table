@@ -97,7 +97,7 @@ void frollfun(rollfun_t rfun, unsigned int algo, const double *x, uint64_t nx, a
     internal_error(__func__, "Unknown rfun value in froll: %d", rfun); // # nocov
   }
   if (align < 1 && ans->status < 3) {
-    int k_ = align==-1 ? k-1 : floor(k/2);       // offset to shift
+    int k_ = align==-1 ? (k ? k-1 : 0) : floor(k/2); // offset to shift, k==0 needs no shift
     if (verbose)
       snprintf(end(ans->message[0]), 500, _("%s: align %d, shift answer by %d\n"), __func__, align, -k_);
     memmove((char *)ans->dbl_v, (char *)ans->dbl_v + (k_*sizeof(double)), (nx-k_)*sizeof(double)); // apply shift to achieve expected align
