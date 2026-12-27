@@ -106,6 +106,8 @@
 
 26. `froll*()` functions with `n=0` and `align="left"` no longer write out of bounds, which returned a wrong first value and could crash R, [#8006](https://github.com/Rdatatable/data.table/issues/8006). `frollapply()` also returned a wrong first value for the same input. Thanks to @Anshv784 for the report and fix.
 
+27. Grouped `sd()` and `var()` on `integer64` columns now return the correct value when optimized by GForce, [#8010](https://github.com/Rdatatable/data.table/issues/8010). Previously they read the `integer64` values as doubles, returning 0, or `NA` for groups containing negative values. Thanks to @Anshv784 for the report and fix.
+
 ### Notes
 
 1. {data.table} now depends on R 3.5.0 (2018).
