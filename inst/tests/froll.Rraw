@@ -2543,6 +2543,16 @@ boom = function(x) stop("boom")
 environment(boom) = globalenv() ## otherwise the whole test environment is serialized to workers
 if (test.mirai && par) test(6105.11, frollapply(1:1025, 5, boom), error="boom", options=list(datatable.frollapply.backend="mirai"))
 
+# FUN.VALUE type of FUN result is validated in every iteration on mirai workers as well
+if (test.mirai && par) {
+  x = 1:1025; n = rep(c(2L,3L), length.out=1025L)
+  f = function(x) if (x==1000L) "a" else 1
+  environment(f) = globalenv()
+  test(6105.12, frollapply(x, n, median, adaptive=TRUE, FUN.VALUE=double(1)), frollapply(x, n, median, adaptive=TRUE), options=list(datatable.frollapply.backend="mirai"))
+  test(6105.13, frollapply(x, 1, f, FUN.VALUE=double(1)), error="FUN must return a length 1 double|values must be type", options=list(datatable.frollapply.backend="mirai"))
+  rm(x, n, f)
+}
+
 # coverage: FUN.VALUE without shared vector, the code path used on windows
 x = as.double(1:1025); n = rep(5L, 1025L)
 op = list(datatable.frollapply.shmvec=FALSE, datatable.frollapply.backend="none")
