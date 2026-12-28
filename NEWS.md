@@ -106,6 +106,8 @@
 
 26. `froll*()` functions with `n=0` and `align="left"` no longer write out of bounds, which returned a wrong first value and could crash R, [#8006](https://github.com/Rdatatable/data.table/issues/8006). `frollapply()` also returned a wrong first value for the same input. Thanks to @Anshv784 for the report and fix.
 
+27. User-defined attributes on a `data.table` were dropped in `DT[, .(a, b)]`, `DT[i, .(a, b)]`, grouped `DT[i, j, by]`, joins, and `merge()`, even though they were retained by `DT[i]` and `DT[, c("a", "b")]` since v1.12.0 (#995), [#8008](https://github.com/Rdatatable/data.table/issues/8008). They are now retained in these operations as well (and documented in `?data.table`), without copying internal attributes such as `sorted`, `index`, `.internal.selfref`, or `.data.table.locked`. Thanks @aushev for reporting.
+
 ### Notes
 
 1. {data.table} now depends on R 3.5.0 (2018).

@@ -1754,6 +1754,7 @@ replace_dot_alias = function(e) {
         setattr(ans, "sorted", .join_result_key(x, i, ans, if (!missing(on)) names(on), ansvars, leftcols, rightcols, names_i, irows, roll))
         setattr(ans, "class", class(x))  # retain class that inherits from data.table, #64
         setattr(ans, "row.names", .set_row_names(length(ans[[1L]])))
+        .Call(CcopyUserAttrib, x, ans, FALSE)
         setalloccol(ans)
       }
       if (!with || missing(j)) return(ans)
@@ -1866,8 +1867,10 @@ replace_dot_alias = function(e) {
 
     if (is.data.table(jval)) {
       # should set the parent class only when jval is a plain data.table #4324
-      if (identical(class(jval), c('data.table', 'data.frame')))
+      if (identical(class(jval), c('data.table', 'data.frame'))) {
         setattr(jval, 'class', class(x)) # fix for #64
+        .Call(CcopyUserAttrib, x, jval, FALSE)
+      }
       # can jval be sorted by the same key as x? improved for #4498
       get_shared_keys = function(jsub, jvnames, sdvars, key) {
         if (is.null(key)) return(NULL)
@@ -2186,6 +2189,7 @@ replace_dot_alias = function(e) {
   }
   setattr(ans,"row.names",.set_row_names(length(ans[[1L]])))
   setattr(ans,"class",class(x)) # fix for #64
+  .Call(CcopyUserAttrib, x, ans, FALSE)
   if (is.null(names(ans))) {
     # Efficiency gain of dropping names has been successful. Ordinarily this will run.
     if (is.null(jvnames)) jvnames = character(length(ans)-length(bynames))
