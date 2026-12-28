@@ -2402,6 +2402,39 @@ test(6102.154, frollapply(1:3, 2, function(x) "a", FUN.VALUE=1.5), error="FUN mu
 test(6102.155, frollapply(1:3, 2, as.null, FUN.VALUE=1.5), error="FUN must return a length 1 double|values must be length 1")         ## NULL
 test(6102.156, frollapply(1:3, 2, function(x) c(x,x), FUN.VALUE=1.5), error="FUN must return a length 1 double|values must be length 1") ## wrong length
 
+# FUN.VALUE type and length of FUN result is validated in every iteration, not only in the first one
+op = list(datatable.frollapply.shmvec=FALSE) ## regular vector and base vapply, the code path used on windows
+test(6102.161, frollapply(1:4, c(2L,2L,3L,3L), median, adaptive=TRUE, FUN.VALUE=double(1)), c(NA,1.5,2,3))             ## median(1:2) double first, then median(1:3) integer
+test(6102.162, frollapply(1:4, c(2L,2L,3L,3L), median, adaptive=TRUE, FUN.VALUE=double(1)), c(NA,1.5,2,3), options=op)
+test(6102.163, frollapply(1:4, c(3L,3L,3L,2L), median, adaptive=TRUE, FUN.VALUE=double(1)), c(NA,NA,2,3.5))            ## integer first, then double
+test(6102.164, frollapply(1:4, c(3L,3L,3L,2L), median, adaptive=TRUE, FUN.VALUE=double(1)), c(NA,NA,2,3.5), options=op)
+test(6102.165, frollapply(1:4, c(1L,1L,2L,2L), median, adaptive=TRUE, align="left", FUN.VALUE=double(1)), c(1,2,3.5,NA)) ## left adaptive
+test(6102.166, frollapply(1:5, 3, median, partial=TRUE, FUN.VALUE=double(1)), c(1,1.5,2,3,4))                          ## partial window
+test(6102.167, frollapply(1:5, 3, median, partial=TRUE, FUN.VALUE=double(1)), c(1,1.5,2,3,4), options=op)
+f = function(x) if (x==1L) 1.5 else if (x==2L) NA_integer_ else if (x==3L) NA else if (x==4L) TRUE else 5L
+test(6102.168, frollapply(1:5, 1, f, FUN.VALUE=double(1)), c(1.5,NA,NA,1,5))                                           ## NA_integer_, NA, logical and integer promoted
+test(6102.169, frollapply(1:5, 1, f, FUN.VALUE=double(1)), c(1.5,NA,NA,1,5), options=op)
+test(6102.171, frollapply(1:3, 1, function(x) if (x==3L) "a" else 1, FUN.VALUE=double(1)), error="FUN must return a length 1 double, got type 'character' of length 1|values must be type")
+test(6102.172, frollapply(1:3, 1, function(x) if (x==3L) 1i else 1, FUN.VALUE=double(1)), error="FUN must return a length 1 double, got type 'complex' of length 1|values must be type")
+test(6102.173, frollapply(1:3, 1, function(x) if (x==3L) list(1) else 1, FUN.VALUE=double(1)), error="FUN must return a length 1 double, got type 'list' of length 1|values must be type")
+test(6102.174, frollapply(1:3, 1, function(x) if (x==3L) NULL else 1, FUN.VALUE=double(1)), error="FUN must return a length 1 double, got type 'NULL' of length 0|values must be length 1")
+test(6102.175, frollapply(1:3, 1, function(x) if (x==3L) double() else 1, FUN.VALUE=double(1)), error="FUN must return a length 1 double, got type 'double' of length 0|values must be length 1")
+test(6102.176, frollapply(1:3, 1, function(x) if (x==3L) c(1,2) else 1, FUN.VALUE=double(1)), error="FUN must return a length 1 double, got type 'double' of length 2|values must be length 1")
+test(6102.177, frollapply(1:3, 1, function(x) if (x==3L) 1:2 else 1, FUN.VALUE=double(1)), error="FUN must return a length 1 double, got type 'integer' of length 2|values must be length 1")
+test(6102.178, frollapply(1:3, 1, function(x) if (x==3L) "a" else 1, FUN.VALUE=double(1)), error="values must be type", options=op)
+test(6102.179, frollapply(1:3, 1, function(x) if (x==3L) c(1,2) else 1, FUN.VALUE=double(1)), error="values must be length 1", options=op)
+# same on input long enough to run in parallel, every worker validates own iterations
+x = 1:1025
+n = rep(c(2L,3L), length.out=1025L) ## median on integer input alternates between double and integer
+f = function(x) if (x==1000L) "a" else 1 ## bad result is not first iteration of any worker
+test(6102.181, frollapply(x, n, median, adaptive=TRUE, FUN.VALUE=double(1)), frollapply(x, n, median, adaptive=TRUE))
+test(6102.182, frollapply(x, n, median, adaptive=TRUE, FUN.VALUE=double(1)), frollapply(x, n, median, adaptive=TRUE), options=op)
+test(6102.183, frollapply(x, n, median, adaptive=TRUE, FUN.VALUE=double(1)), frollapply(x, n, median, adaptive=TRUE), options=list(datatable.frollapply.backend="none"))
+test(6102.184, frollapply(x, n, median, adaptive=TRUE, align="left", FUN.VALUE=double(1)), frollapply(x, n, median, adaptive=TRUE, align="left"))
+test(6102.185, frollapply(x, 1, f, FUN.VALUE=double(1)), error="FUN must return a length 1 double|values must be type")
+test(6102.186, frollapply(x, 1, f, FUN.VALUE=double(1)), error="FUN must return a length 1 double|values must be type", options=list(datatable.frollapply.backend="none"))
+rm(op, f, x, n)
+
 # FUN.VALUE and fill validation
 test(6102.21, frollapply(1:3, 2, sum, FUN.VALUE=1L), error="'FUN.VALUE' must be NULL or a length 1 double")
 test(6102.22, frollapply(1:3, 2, range, FUN.VALUE=double(2)), error="'FUN.VALUE' must be NULL or a length 1 double")

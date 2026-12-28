@@ -109,29 +109,24 @@ SEXP vapply2(
   const int *x = INTEGER_RO(X), *ii = INTEGER_RO(I);
   const R_xlen_t n = XLENGTH(X);
   double *out = REAL(OUT);
-  SEXP call = PROTECT(lang3(install("FUN"), R_NilValue, R_DotsSymbol)); // evaluated in frame of R's vapply2
-  if (n > 0) {
-    // compute first iteration only, validate, and run dedicated loop
-    SETCADR(call, ScalarInteger(x[0]));
-    SEXP val = PROTECT(eval(call, rho));
-    if (!(isReal(val) || isInteger(val) || isLogical(val)) || XLENGTH(val) != 1) // type first, XLENGTH raises own error on NULL
-      error(_("FUN must return a length 1 double, got type '%s' of length %lld"), type2char(TYPEOF(val)), (long long) xlength(val));
-    const bool dbl = isReal(val);
-    if (dbl) { // fast path, no checks
-      out[ii[0] - 1] = ((const double *) DATAPTR_RO(val))[0];
-      for (R_xlen_t k = 1; k < n; k++) {
-        SETCADR(call, ScalarInteger(x[k])); // current iteration index that FUN
-        out[ii[k] - 1] = ((const double *) DATAPTR_RO(eval(call, rho)))[0];
-      }
-    } else { // coerce from integer or logical
-      out[ii[0] - 1] = asReal(val);
-      for (R_xlen_t k = 1; k < n; k++) {
-        SETCADR(call, ScalarInteger(x[k]));
-        out[ii[k] - 1] = asReal(eval(call, rho));
-      }
+  SEXP idx = PROTECT(allocVector(INTSXP, 1)); // iteration index passed to FUN, allocated once and overwritten in every iteration
+  int *pidx = INTEGER(idx);
+  SEXP call = PROTECT(lang3(install("FUN"), idx, R_DotsSymbol)); // evaluated in frame of R's vapply2
+  for (R_xlen_t k = 0; k < n; k++) {
+    pidx[0] = x[k]; // inject current index
+    SEXP val = PROTECT(eval(call, rho)); // reading val can allocate when FUN returns ALTREP
+    const SEXPTYPE t = TYPEOF(val);
+    const bool len1 = xlength(val) == 1; // val does not need to be vector, so xlength, not XLENGTH
+    if (t == REALSXP && len1) {
+      out[ii[k] - 1] = REAL_RO(val)[0];
+    } else if ((t == INTSXP || t == LGLSXP) && len1) { // promote as vapply does, both are int underneath
+      const int v = ((const int *) DATAPTR_RO(val))[0];
+      out[ii[k] - 1] = v == NA_INTEGER ? NA_REAL : (double) v;
+    } else {
+      error(_("FUN must return a length 1 double, got type '%s' of length %lld"), type2char(t), (long long) xlength(val));
     }
     UNPROTECT(1); // val
   }
-  UNPROTECT(1); // call
+  UNPROTECT(2); // idx, call
   return R_NilValue;
 }
