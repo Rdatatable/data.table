@@ -2329,7 +2329,10 @@ int freadMain(freadMainArgs _args)
       colNames = calloc(ncol, sizeof(*colNames));
       if (!colNames)
         STOP(_("Unable to allocate %d*%d bytes for column name pointers: %s"), ncol, sizeof(*colNames), strerror(errno)); // # nocov
-      if (sep == ' ') while (*ch == ' ') ch++;
+      if (sep == ' ') {
+        while (*ch == ' ') ch++;
+        skip_white(&ch);  // match countfields()
+      }
       void *targets[9] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, colNames + autoFirstColName };
       FieldParseContext fctx = {
         .ch = &ch,
@@ -2343,7 +2346,7 @@ int freadMain(freadMainArgs _args)
       NAstrings = NULL;
       blank_is_a_NAstring = false;
       ch--;
-      for (int i = 0; i < ncol; i++) {
+      for (int i = autoFirstColName; i < ncol; i++) {
         // Use Field() here as it handles quotes, leading space etc inside it
         ch++;
         Field(&fctx);  // stores the string length and offset as <uint,uint> in colNames[i]
