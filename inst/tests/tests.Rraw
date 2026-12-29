@@ -22058,15 +22058,16 @@ if (test_bit64) {
   x = c(10, NA, 20, -5, 40, 7, 3, NA, NA, 8)
   g = c(1L, 2L, 1L, 2L, 1L, 2L, 3L, 4L, 4L, 5L)
   DT = data.table(g=g, i=as.integer64(x), d=x)
-  test(2394.01, optimize=1:2, DT[, .(V1=sd(i)), by=g], DT[, .(V1=stats::sd(d)), by=g])
-  test(2394.02, optimize=1:2, DT[, .(V1=sd(i, na.rm=TRUE)), by=g], DT[, .(V1=stats::sd(d, na.rm=TRUE)), by=g])
+  out = c("GForce FALSE", "GForce FALSE", "GForce TRUE")
+  test(2394.01, optimize=0:2, DT[, .(V1=sd(i)), by=g, verbose=TRUE], DT[, .(V1=stats::sd(d)), by=g], output=out)
+  test(2394.02, optimize=0:2, DT[, .(V1=sd(i, na.rm=TRUE)), by=g, verbose=TRUE], DT[, .(V1=stats::sd(d, na.rm=TRUE)), by=g], output=out)
   # stats::var() does not support integer64, so var() is only correct when optimized
   test(2394.03, options=c(datatable.optimize=2L), DT[, .(V1=var(i)), by=g], DT[, .(V1=stats::var(d)), by=g])
   test(2394.04, options=c(datatable.optimize=2L), DT[, .(V1=var(i, na.rm=TRUE)), by=g], DT[, .(V1=stats::var(d, na.rm=TRUE)), by=g])
   test(2394.05, options=c(datatable.optimize=2L), DT[, var(i), by=g, verbose=TRUE], output="GForce optimized j to")
   # subset in i, including out-of-range rows
-  test(2394.06, optimize=1:2, DT[c(1L, 3L, 4L, 6L), .(V1=sd(i)), by=g], DT[c(1L, 3L, 4L, 6L), .(V1=stats::sd(d)), by=g])
-  test(2394.07, optimize=1:2, DT[c(1L, 3L, 11L, 12L), .(V1=sd(i)), by=g], DT[c(1L, 3L, 11L, 12L), .(V1=stats::sd(d)), by=g])
+  test(2394.06, optimize=0:2, DT[c(1L, 3L, 4L, 6L), .(V1=sd(i)), by=g, verbose=TRUE], DT[c(1L, 3L, 4L, 6L), .(V1=stats::sd(d)), by=g], output=out)
+  test(2394.07, optimize=0:2, DT[c(1L, 3L, 11L, 12L), .(V1=sd(i)), by=g, verbose=TRUE], DT[c(1L, 3L, 11L, 12L), .(V1=stats::sd(d)), by=g], output=out)
   # grouped := and input left unchanged
   test(2394.08, options=c(datatable.optimize=2L), copy(DT)[, s := sd(i, na.rm=TRUE), by=g]$s, copy(DT)[, s := stats::sd(d, na.rm=TRUE), by=g]$s)
   test(2394.09, DT$i, as.integer64(x))
