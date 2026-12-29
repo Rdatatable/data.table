@@ -162,9 +162,11 @@ static SEXP unlist_(SEXP xint) {
 // trigger error in uniq_diff().
 SEXP na_to_negative(SEXP vec_with_NA){
   SEXP vec_with_negatives = PROTECT(allocVector(INTSXP, length(vec_with_NA)));
+  const int *in = INTEGER_RO(vec_with_NA);
+  int *out = INTEGER(vec_with_negatives);
   for (int i=0; i<length(vec_with_NA); i++) {
-    int input_i = INTEGER(vec_with_NA)[i];
-    INTEGER(vec_with_negatives)[i] = (input_i == NA_INTEGER) ? -1 : input_i;
+    int input_i = in[i];
+    out[i] = (input_i == NA_INTEGER) ? -1 : input_i;
   }
   UNPROTECT(1);
   return vec_with_negatives;
@@ -179,10 +181,12 @@ bool is_default_measure(SEXP vec) {
 // maybe unlist, then unique, then set_diff.
 SEXP uniq_diff(SEXP int_or_list, int ncol, bool is_measure) {
   SEXP int_vec = PROTECT(isNewList(int_or_list) ? unlist_(int_or_list) : int_or_list);
-  SEXP is_duplicated = PROTECT(duplicated(int_vec, FALSE)); 
+  SEXP is_duplicated = PROTECT(duplicated(int_vec, FALSE));
+  const int *int_vecD = INTEGER_RO(int_vec),
+            *is_duplicatedD = LOGICAL_RO(is_duplicated);
   int n_unique_cols = 0;
   for (int i=0; i<length(int_vec); ++i) {
-    int col_number = INTEGER(int_vec)[i];
+    int col_number = int_vecD[i];
     bool good_number = 0 < col_number && col_number <= ncol;
     if (is_measure) good_number |= (col_number==NA_INTEGER);
     if (!good_number) {
@@ -191,13 +195,14 @@ SEXP uniq_diff(SEXP int_or_list, int ncol, bool is_measure) {
       } else {
         error(_("One or more values in 'id.vars' is invalid."));
       }
-    } else if (!LOGICAL(is_duplicated)[i]) n_unique_cols++;
+    } else if (!is_duplicatedD[i]) n_unique_cols++;
   }
-  SEXP unique_col_numbers = PROTECT(allocVector(INTSXP, n_unique_cols)); 
+  SEXP unique_col_numbers = PROTECT(allocVector(INTSXP, n_unique_cols));
+  int *unique_col_numbersD = INTEGER(unique_col_numbers);
   int unique_i = 0;
   for (int i=0; i<length(is_duplicated); ++i) {
-    if (!LOGICAL(is_duplicated)[i]) {
-      INTEGER(unique_col_numbers)[unique_i++] = INTEGER(int_vec)[i];
+    if (!is_duplicatedD[i]) {
+      unique_col_numbersD[unique_i++] = int_vecD[i];
     }
   }
   SEXP out = set_diff(unique_col_numbers, ncol);
@@ -207,11 +212,11 @@ SEXP uniq_diff(SEXP int_or_list, int ncol, bool is_measure) {
 
 SEXP cols_to_int_or_list(SEXP cols, SEXP dtnames, bool is_measure) {
   switch(TYPEOF(cols)) {
-  case STRSXP  : return chmatch(cols, dtnames, 0); 
-  case REALSXP : return coerceVector(cols, INTSXP); 
-  case INTSXP  : return na_to_negative(cols); 
-  case VECSXP  : if(is_measure)return measurelist(cols, dtnames); 
-  default : 
+  case STRSXP  : return chmatch(cols, dtnames, 0);
+  case REALSXP : return coerceVector(cols, INTSXP);
+  case INTSXP  : return na_to_negative(cols);
+  case VECSXP  : if(is_measure)return measurelist(cols, dtnames);
+  default :
     if (is_measure) {
       error(_("Unknown 'measure.vars' type %s, must be character or integer vector/list"), type2char(TYPEOF(cols)));
     } else {
@@ -231,18 +236,20 @@ SEXP checkVars(SEXP DT, SEXP id, SEXP measure, Rboolean verbose) {
     }
     idcols = PROTECT(allocVector(INTSXP, ncol-n_target_cols)); protecti++;
     SEXP target_cols = PROTECT(allocVector(INTSXP, n_target_cols)); protecti++;
+    int *target_colsD = INTEGER(target_cols),
+        *idcolsD = INTEGER(idcols);
     for (int i=0; i<ncol; ++i) {
       thiscol = VECTOR_ELT(DT, i);
       if (is_default_measure(thiscol)) {
-        INTEGER(target_cols)[target_col_i++] = i+1;
+        target_colsD[target_col_i++] = i+1;
       } else
-        INTEGER(idcols)[id_col_i++] = i+1;
+        idcolsD[id_col_i++] = i+1;
     }
     valuecols = PROTECT(allocVector(VECSXP, 1)); protecti++;
     SET_VECTOR_ELT(valuecols, 0, target_cols);
     warning(_("id.vars and measure.vars are internally guessed when both are 'NULL'. All non-numeric/integer/logical type columns are considered id.vars, which in this case are columns [%s]. Consider providing at least one of 'id' or 'measure' vars in future."), concat(dtnames, idcols));
   } else if (!isNull(id) && isNull(measure)) {
-    idcols = PROTECT(cols_to_int_or_list(id, dtnames, false)); protecti++; 
+    idcols = PROTECT(cols_to_int_or_list(id, dtnames, false)); protecti++;
     valuecols = PROTECT(allocVector(VECSXP, 1)); protecti++;
     SET_VECTOR_ELT(valuecols, 0, uniq_diff(idcols, ncol, false));
     if (verbose) {
@@ -265,7 +272,7 @@ SEXP checkVars(SEXP DT, SEXP id, SEXP measure, Rboolean verbose) {
   } else if (!isNull(id) && !isNull(measure)) {
     idcols = PROTECT(cols_to_int_or_list(id, dtnames, false)); protecti++;
     uniq_diff(idcols, ncol, false);//for error checking.
-    SEXP measure_int_or_list = 
+    SEXP measure_int_or_list =
       PROTECT(cols_to_int_or_list(measure, dtnames, true)); protecti++;
     uniq_diff(measure_int_or_list, ncol, true);//error checking.
     if (isNewList(measure)) valuecols = measure_int_or_list;
@@ -326,6 +333,7 @@ static void preprocess(SEXP DT, SEXP id, SEXP measure, SEXP varnames, SEXP valna
   // first find max type of each output column.
   for (int i=0; i<data->lvalues; ++i) { // for each output column.
     tmp = VECTOR_ELT(data->valuecols, i);
+    const int *tmpD = INTEGER_RO(tmp);
     data->leach[i] = length(tmp);
     if (data->leach[i] > data->lmax) {
       data->lmax = data->leach[i];
@@ -334,7 +342,7 @@ static void preprocess(SEXP DT, SEXP id, SEXP measure, SEXP varnames, SEXP valna
     data->isfactor[i] = 0;  // seems to hold 2 below, so not an Rboolean FALSE here. TODO - better name for variable?
     data->maxtype[i] = 0;   // R_alloc doesn't initialize so careful to here, relied on below
     for (int j=0; j<data->leach[i]; ++j) { // for each input column.
-      int this_col_num = INTEGER(tmp)[j];
+      int this_col_num = tmpD[j];
       if(this_col_num != NA_INTEGER){
         thiscol = VECTOR_ELT(DT, this_col_num-1);
         if (isFactor(thiscol)) {
@@ -348,7 +356,7 @@ static void preprocess(SEXP DT, SEXP id, SEXP measure, SEXP varnames, SEXP valna
     }
     // then compute isidentical for this output column.
     for (int j=0; j<data->leach[i]; ++j) {
-      int this_col_num = INTEGER(tmp)[j];
+      int this_col_num = tmpD[j];
       if(this_col_num != NA_INTEGER){
         thiscol = VECTOR_ELT(DT, this_col_num-1);
         if ( (!isFactor(thiscol) && data->maxtype[i] != TYPEOF(thiscol)) ||
@@ -501,6 +509,7 @@ SEXP getvaluecols(SEXP DT, SEXP dtnames, Rboolean valfactor, Rboolean verbose, s
     SET_VECTOR_ELT(ansvals, i, target);
     UNPROTECT(1);  // still protected by virtue of being member of protected ansval.
     SEXP thisvaluecols = VECTOR_ELT(data->valuecols, i); // integer vector of column ids.
+    const int *thisvaluecolsD = INTEGER_RO(thisvaluecols);
     int counter = 0;
     bool copyattr = false;
     for (int j=0; j<data->lmax; ++j) {// for each input column.
@@ -508,7 +517,7 @@ SEXP getvaluecols(SEXP DT, SEXP dtnames, Rboolean valfactor, Rboolean verbose, s
       SEXP thiscol = input_col_or_NULL(DT, data, thisvaluecols, i, j);
       if (thiscol == R_NilValue) {
         if (!data->narm) {
-          writeNA(target, j*data->nrow, data->nrow, true);  // listNA=true #5053 
+          writeNA(target, j*data->nrow, data->nrow, true);  // listNA=true #5053
         }
       }else{
         if (!copyattr && data->isidentical[i] && !data->isfactor[i]) {
@@ -574,7 +583,7 @@ SEXP getvaluecols(SEXP DT, SEXP dtnames, Rboolean valfactor, Rboolean verbose, s
           }
         } break;
         default :
-          error(_("Unknown column type '%s' for column '%s'."), type2char(TYPEOF(thiscol)), CHAR(STRING_ELT(dtnames, INTEGER(thisvaluecols)[i]-1)));
+          error(_("Unknown column type '%s' for column '%s'."), type2char(TYPEOF(thiscol)), CHAR(STRING_ELT(dtnames, thisvaluecolsD[i]-1)));
         }
         if (data->narm) counter += thislen;
       }
@@ -660,6 +669,8 @@ SEXP getvarcols(SEXP DT, SEXP dtnames, Rboolean varfactor, Rboolean verbose, str
     for (int out_col_i=0; out_col_i<data->lvars; ++out_col_i) {
       SEXP out_col = VECTOR_ELT(data->variable_table, out_col_i);
       SET_VECTOR_ELT(ansvars, out_col_i, target=allocVector(TYPEOF(out_col), data->totlen));
+      const double *dout = TYPEOF(out_col) == REALSXP ? REAL_RO(out_col) : NULL;
+      const int *iout = TYPEOF(out_col) == INTSXP || TYPEOF(out_col) == LGLSXP ? INTEGER_RO(out_col) : NULL;
       for (int j=0, ansloc=0; j<data->lmax; ++j) {
         const int thislen = data->narm ? length(VECTOR_ELT(data->not_NA_indices, j)) : data->nrow;
         switch (TYPEOF(target)) {
@@ -670,14 +681,14 @@ SEXP getvarcols(SEXP DT, SEXP dtnames, Rboolean varfactor, Rboolean verbose, str
         } break;
         case REALSXP : {
           double *td = REAL(target);
-          const double val = REAL_RO(out_col)[j];
+          const double val = dout[j];
           for (int k=0; k<thislen; ++k)
             td[ansloc++] = val;
         } break;
         case INTSXP :
         case LGLSXP : {
           int *td = INTEGER(target);
-          const int val = INTEGER_RO(out_col)[j];
+          const int val = iout[j];
           for (int k=0; k<thislen; ++k)
             td[ansloc++] = val;
           if (isFactor(out_col)) {

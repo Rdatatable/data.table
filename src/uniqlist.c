@@ -267,8 +267,11 @@ SEXP nestedid(SEXP l, SEXP cols, SEXP order, SEXP grps, SEXP resetvals, SEXP mul
   R_len_t ngrps = length(grps);
   bool *i64 = (bool *)R_alloc(ncols, sizeof(*i64));
   if (ngrps==0) internal_error(__func__, "nrows[%d]>0 but ngrps==0", nrows); // # nocov
-  R_len_t resetctr=0, rlen = length(resetvals) ? INTEGER(resetvals)[0] : 0;
+  const int *iresetvals = length(resetvals) ? INTEGER_RO(resetvals) : NULL;
+  R_len_t resetctr=0, rlen = iresetvals ? iresetvals[0] : 0;
   if (!isInteger(cols) || ncols == 0) error(_("cols must be an integer vector with length >= 1"));
+  const int *icols = INTEGER_RO(cols),
+            *iorder = byorder ? INTEGER_RO(order) : NULL;
   // mult arg
   enum {ALL, FIRST, LAST} mult = ALL;
   if (!strcmp(CHAR(STRING_ELT(multArg, 0)), "all")) mult = ALL;
@@ -277,15 +280,15 @@ SEXP nestedid(SEXP l, SEXP cols, SEXP order, SEXP grps, SEXP resetvals, SEXP mul
   else internal_error(__func__, "invalid value for 'mult'"); // # nocov
   // integer64
   for (int j=0; j<ncols; j++) {
-    i64[j] = INHERITS(VECTOR_ELT(l, INTEGER(cols)[j]-1), char_integer64);
+    i64[j] = INHERITS(VECTOR_ELT(l, icols[j]-1), char_integer64);
   }
   ans  = PROTECT(allocVector(INTSXP, nrows));
   int *ians = INTEGER(ans), *igrps = INTEGER(grps);
   grplen = (ngrps == 1) ? nrows : igrps[1]-igrps[0];
   starts = igrps[0]-1 + (mult != LAST ? 0 : grplen-1);
-  ansgrp[0] = byorder ? INTEGER(order)[starts]-1 : starts;
+  ansgrp[0] = byorder ? iorder[starts]-1 : starts;
   for (int j=0; j<grplen; j++) {
-    ians[byorder ? INTEGER(order)[igrps[0]-1+j]-1 : igrps[0]-1+j] = 1;
+    ians[byorder ? iorder[igrps[0]-1+j]-1 : igrps[0]-1+j] = 1;
   }
   nansgrp = 1;
   for (int i=1; i<ngrps; i++) {
@@ -296,7 +299,7 @@ SEXP nestedid(SEXP l, SEXP cols, SEXP order, SEXP grps, SEXP resetvals, SEXP mul
     // as it allows to extract indices directly in bmerge.
     grplen = (i+1 < ngrps) ? igrps[i+1]-igrps[i] : nrows-igrps[i]+1;
     starts = igrps[i]-1 + (mult != LAST ? 0 : grplen-1);
-    thisi = byorder ? INTEGER(order)[starts]-1 : starts;
+    thisi = byorder ? iorder[starts]-1 : starts;
     Rboolean b = TRUE;
     int k = 0;
     for (; k<nansgrp; k++) {
@@ -308,7 +311,7 @@ SEXP nestedid(SEXP l, SEXP cols, SEXP order, SEXP grps, SEXP resetvals, SEXP mul
       // increasing order. NOTE: all "==" cols are already skipped for
       // computing nestedid during R-side call, for efficiency.
       while(b && --j>0) {
-        v = VECTOR_ELT(l,INTEGER(cols)[j]-1);
+        v = VECTOR_ELT(l,icols[j]-1);
         switch(TYPEOF(v)) {
         case INTSXP: case LGLSXP:
           b = INTEGER(v)[thisi] >= INTEGER(v)[previ];
@@ -335,14 +338,14 @@ SEXP nestedid(SEXP l, SEXP cols, SEXP order, SEXP grps, SEXP resetvals, SEXP mul
       tmp = b ? k : nansgrp++;
     } else { // we're wrapping up this group, reset nansgrp
       tmp = 0; nansgrp = 1;
-      rlen += INTEGER(resetvals)[++resetctr];
+      rlen += iresetvals[++resetctr];
     }
     if (nansgrp >= ansgrpsize) {
       ansgrpsize = MIN(nrows, (size_t)(1.1*(double)ansgrpsize*((double)nrows/i)));
       ansgrp = R_Realloc(ansgrp, ansgrpsize, int);
     }
     for (int j=0; j<grplen; j++) {
-      ians[byorder ? INTEGER(order)[igrps[i]-1+j]-1 : igrps[i]-1+j] = tmp+1;
+      ians[byorder ? iorder[igrps[i]-1+j]-1 : igrps[i]-1+j] = tmp+1;
     }
     ansgrp[tmp] = thisi;
   }

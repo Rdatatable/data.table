@@ -498,18 +498,22 @@ SEXP forder(SEXP DT, SEXP by, SEXP retGrpArg, SEXP retStatsArg, SEXP sortGroupsA
     if (LENGTH(ascArg)!=1)
       STOP(_("'order' length (%d) is different to by='s length (%d)"), LENGTH(ascArg), LENGTH(by));
     SEXP recycleAscArg = PROTECT(allocVector(INTSXP, LENGTH(by))); n_protect++;
+    int *recycleAscArgD = INTEGER(recycleAscArg);
+    const int asc = INTEGER(ascArg)[0];
     for (int j=0; j<LENGTH(recycleAscArg); j++)
-      INTEGER(recycleAscArg)[j] = INTEGER(ascArg)[0];
+      recycleAscArgD[j] = asc;
     ascArg = recycleAscArg;
   }
+  const int *byD = INTEGER_RO(by),
+            *ascArgD = INTEGER_RO(ascArg);
   nrow = length(VECTOR_ELT(DT,0));
   int n_cplx = 0;
   for (int i=0; i<LENGTH(by); i++) {
-    int by_i = INTEGER(by)[i];
+    int by_i = byD[i];
     if (by_i < 1 || by_i > length(DT))
       internal_error_with_cleanup(__func__, "'by' value %d out of range [1,%d]", by_i, length(DT)); // # nocov # R forderv already catch that using C colnamesInt
     if ( nrow != length(VECTOR_ELT(DT, by_i-1)) )
-      STOP(_("Column %d is length %d which differs from length of column 1 (%d), are you attempting to order by a list column?\n"), INTEGER(by)[i], length(VECTOR_ELT(DT, INTEGER(by)[i]-1)), nrow);
+      STOP(_("Column %d is length %d which differs from length of column 1 (%d), are you attempting to order by a list column?\n"), by_i, length(VECTOR_ELT(DT, by_i-1)), nrow);
     if (TYPEOF(VECTOR_ELT(DT, by_i-1)) == CPLXSXP) n_cplx++;
   }
   if (!IS_TRUE_OR_FALSE(retGrpArg))
@@ -569,12 +573,12 @@ SEXP forder(SEXP DT, SEXP by, SEXP retGrpArg, SEXP retStatsArg, SEXP sortGroupsA
   TEND(2);
   for (int col=0; col<ncol; col++) {
     // Rprintf(_("Finding range of column %d ...\n"), col);
-    SEXP x = VECTOR_ELT(DT,INTEGER(by)[col]-1);
+    SEXP x = VECTOR_ELT(DT,byD[col]-1);
     uint64_t min=0, max=0;     // min and max of non-NA finite values
     int na_count=0, infnan_count=0;
     bool anynotascii=false, anynotutf8=false;
     if (sortType) {
-      sortType=INTEGER(ascArg)[col];  // if sortType!=0 (not first-appearance) then +1/-1 comes from ascArg.
+      sortType=ascArgD[col];  // if sortType!=0 (not first-appearance) then +1/-1 comes from ascArg.
       if (sortType!=1 && sortType!=-1)
         STOP(_("Item %d of order (ascending/descending) is %d. Must be +1 or -1."), col+1, sortType);
     }
@@ -1456,8 +1460,9 @@ SEXP issorted(SEXP x, SEXP by)
   size_t *sizes =          (size_t *)R_alloc(ncol, sizeof(*sizes));
   const char **ptrs = (const char **)R_alloc(ncol, sizeof(*ptrs));
   int *types =                (int *)R_alloc(ncol, sizeof(*types));
+  const int *byD = INTEGER_RO(by);
   for (int j=0; j<ncol; ++j) {
-    int c = INTEGER(by)[j];
+    int c = byD[j];
     if (c<1 || c>length(x)) STOP(_("issorted 'by' [%d] out of range [1,%d]"), c, length(x));
     SEXP col = VECTOR_ELT(x, c-1);
     sizes[j] = RTYPE_SIZEOF(col);

@@ -291,8 +291,9 @@ SEXP subsetDT(SEXP x, SEXP rows, SEXP cols) { // API change needs update NEWS.md
   }
 
   if (!isInteger(cols)) internal_error(__func__, "Argument '%s' to %s is type '%s' not '%s'", "cols", "Csubset", type2char(TYPEOF(cols)), "integer"); // # nocov
+  const int *colD = INTEGER_RO(cols);
   for (int i=0; i<LENGTH(cols); i++) {
-    int this = INTEGER(cols)[i];
+    int this = colD[i];
     if (this<1 || this>LENGTH(x)) error(_("Item %d of cols is %d which is outside the range [1,ncol(x)=%d]"), i+1, this, LENGTH(x));
   }
 
@@ -309,7 +310,6 @@ SEXP subsetDT(SEXP x, SEXP rows, SEXP cols) { // API change needs update NEWS.md
   int ansn;
   if (isNull(rows)) {
     ansn = nrow;
-    const int *colD = INTEGER_RO(cols);
     for (int i=0; i<LENGTH(cols); i++) {
       SEXP thisCol = VECTOR_ELT(x, colD[i]-1);
       checkCol(thisCol, colD[i], nrow, x);
@@ -318,7 +318,6 @@ SEXP subsetDT(SEXP x, SEXP rows, SEXP cols) { // API change needs update NEWS.md
     }
   } else {
     ansn = LENGTH(rows);  // has been checked not to contain zeros or negatives, so this length is the length of result
-    const int *colD = INTEGER_RO(cols);
     for (int i=0; i<LENGTH(cols); i++) {
       SEXP source = VECTOR_ELT(x, colD[i]-1);
       checkCol(source, colD[i], nrow, x);
@@ -345,7 +344,8 @@ SEXP subsetDT(SEXP x, SEXP rows, SEXP cols) { // API change needs update NEWS.md
   if (length(key)) {
     SEXP innames = PROTECT(getAttrib(ans,R_NamesSymbol)); nprotect++;
     SEXP in = PROTECT(chin(key, innames)); nprotect++;
-    int i = 0;  while(i<LENGTH(key) && LOGICAL(in)[i]) i++;
+    const int *inD = LOGICAL_RO(in);
+    int i = 0;  while(i<LENGTH(key) && inD[i]) i++;
     // i is now the keylen that can be kept. 2 lines above much easier in C than R
     if (i==0 || !orderedSubset) {
       // clear key that was copied over by copyMostAttrib() above

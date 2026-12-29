@@ -195,9 +195,11 @@ SEXP lookup(SEXP ux, SEXP xlen, SEXP indices, SEXP gaps, SEXP overlaps, SEXP mul
         for (int i=0; i<uxrows; ++i) {
           vv = VECTOR_ELT(lookup, i);
           tt = VECTOR_ELT(type_lookup, i);
+          int *itt = INTEGER(tt);
+          const int *ivv = INTEGER_RO(vv);
           int k=0;
           for (int j=count[i]-type_count[i]; j<count[i]; ++j)
-            INTEGER(tt)[k++] = INTEGER(vv)[j];
+            itt[k++] = ivv[j];
         }
         break;
 
@@ -231,7 +233,8 @@ SEXP overlaps(SEXP ux, SEXP imatches, SEXP multArg, SEXP typeArg, SEXP nomatchAr
   const int *type_count   = INTEGER_RO(VECTOR_ELT(ux, uxcols-1));
   SEXP lookup = VECTOR_ELT(ux, uxcols-4);
   SEXP type_lookup = VECTOR_ELT(ux, uxcols-3);
-  SEXP ans, f1__, f2__, tmp1, tmp2;
+  SEXP ans, f1__, f2__;
+  const int *tmp1, *tmp2;
   clock_t end1, end2, start;
   enum {ALL, FIRST, LAST} mult = ALL;
   enum {ANY, WITHIN, START, END, EQUAL} type = ANY;
@@ -267,12 +270,12 @@ SEXP overlaps(SEXP ux, SEXP imatches, SEXP multArg, SEXP typeArg, SEXP nomatchAr
         if (k == to[i]) {
           wlen = count[k-1];
         } else if (k < to[i]) {
-          tmp1 = VECTOR_ELT(lookup, k-1);
-          tmp2 = VECTOR_ELT(type_lookup, to[i]-1);
+          tmp1 = INTEGER_RO(VECTOR_ELT(lookup, k-1));
+          tmp2 = INTEGER_RO(VECTOR_ELT(type_lookup, to[i]-1));
           while (j<count[k-1] && m<type_count[to[i]-1]) {
-            if ( INTEGER(tmp1)[j] == INTEGER(tmp2)[m] ) {
+            if ( tmp1[j] == tmp2[m] ) {
               ++wlen; ++j; ++m;
-            } else if ( INTEGER(tmp1)[j] > INTEGER(tmp2)[m] ) {
+            } else if ( tmp1[j] > tmp2[m] ) {
               ++m;
             } else ++j;
           }
@@ -305,12 +308,12 @@ SEXP overlaps(SEXP ux, SEXP imatches, SEXP multArg, SEXP typeArg, SEXP nomatchAr
           if (k == to[i]) {
             totlen += count[k-1];
           } else if (k < to[i]) {
-            tmp1 = VECTOR_ELT(lookup, k-1);
-            tmp2 = VECTOR_ELT(lookup, to[i]-1);
+            tmp1 = INTEGER_RO(VECTOR_ELT(lookup, k-1));
+            tmp2 = INTEGER_RO(VECTOR_ELT(lookup, to[i]-1));
             while (j<count[k-1] && m<count[to[i]-1]) {
-              if ( INTEGER(tmp1)[j] == INTEGER(tmp2)[m] ) {
+              if ( tmp1[j] == tmp2[m] ) {
                 ++totlen; ++j; ++m;
-              } else if ( INTEGER(tmp1)[j] > INTEGER(tmp2)[m] ) {
+              } else if ( tmp1[j] > tmp2[m] ) {
                 ++m;
               } else ++j;
             }
@@ -332,6 +335,8 @@ SEXP overlaps(SEXP ux, SEXP imatches, SEXP multArg, SEXP typeArg, SEXP nomatchAr
   ans = PROTECT(allocVector(VECSXP, 2));
   SET_VECTOR_ELT(ans, 0, f1__=allocVector(INTSXP, totlen));
   SET_VECTOR_ELT(ans, 1, f2__=allocVector(INTSXP, totlen));
+  int *f1i = INTEGER(f1__),
+      *f2i = INTEGER(f2__);
   thislen=0;
   start = clock();
 
@@ -346,16 +351,16 @@ SEXP overlaps(SEXP ux, SEXP imatches, SEXP multArg, SEXP typeArg, SEXP nomatchAr
         const int len = thislen;
         if (from[i] > 0) {
           const int k = from[i];
-          tmp2 = VECTOR_ELT(type_lookup, k-1);
+          tmp2 = INTEGER_RO(VECTOR_ELT(type_lookup, k-1));
           for (int j=0; j<type_count[k-1]; ++j) {
-            INTEGER(f1__)[thislen] = i+1;
-            INTEGER(f2__)[thislen] = INTEGER(tmp2)[j];
+            f1i[thislen] = i+1;
+            f2i[thislen] = tmp2[j];
             ++thislen;
           }
         }
         if (len == thislen) {
-          INTEGER(f1__)[thislen] = i+1;
-          INTEGER(f2__)[thislen] = nomatch;
+          f1i[thislen] = i+1;
+          f2i[thislen] = nomatch;
           ++thislen;
         }
       }
@@ -367,31 +372,31 @@ SEXP overlaps(SEXP ux, SEXP imatches, SEXP multArg, SEXP typeArg, SEXP nomatchAr
         if (from[i] > 0 && to[i] > 0) {
           const int k = from[i];
           if (k == to[i]) {
-            tmp1 = VECTOR_ELT(lookup, k-1);
-            tmp2 = VECTOR_ELT(type_lookup, to[i]-1);
+            tmp1 = INTEGER_RO(VECTOR_ELT(lookup, k-1));
+            tmp2 = INTEGER_RO(VECTOR_ELT(type_lookup, to[i]-1));
             for (int j=0; j<count[k-1]; ++j) {
-              INTEGER(f1__)[thislen] = i+1;
-              INTEGER(f2__)[thislen] = INTEGER(tmp1)[j];
+              f1i[thislen] = i+1;
+              f2i[thislen] = tmp1[j];
               ++thislen;
             }
           } else if (k < to[i]) {
             int j=0, m=0;
-            tmp1 = VECTOR_ELT(lookup, k-1);
-            tmp2 = VECTOR_ELT(type_lookup, to[i]-1);
+            tmp1 = INTEGER_RO(VECTOR_ELT(lookup, k-1));
+            tmp2 = INTEGER_RO(VECTOR_ELT(type_lookup, to[i]-1));
             while (j<count[k-1] && m<type_count[to[i]-1]) {
-              if ( INTEGER(tmp1)[j] == INTEGER(tmp2)[m] ) {
-                INTEGER(f1__)[thislen] = i+1;
-                INTEGER(f2__)[thislen] = INTEGER(tmp1)[j];
+              if ( tmp1[j] == tmp2[m] ) {
+                f1i[thislen] = i+1;
+                f2i[thislen] = tmp1[j];
                  ++thislen; ++j; ++m;
-               } else if ( INTEGER(tmp1)[j] > INTEGER(tmp2)[m] ) {
+               } else if ( tmp1[j] > tmp2[m] ) {
                  ++m;
                } else ++j;
              }
            }
          }
          if (len == thislen) {
-           INTEGER(f1__)[thislen] = i+1;
-           INTEGER(f2__)[thislen] = nomatch;
+           f1i[thislen] = i+1;
+           f2i[thislen] = nomatch;
            ++thislen;
          }
       }
@@ -402,25 +407,25 @@ SEXP overlaps(SEXP ux, SEXP imatches, SEXP multArg, SEXP typeArg, SEXP nomatchAr
         const int len = thislen;
         const int k = (from[i]>0) ? from[i] : 1;
         if (k<=to[i]) {
-          tmp1 = VECTOR_ELT(lookup, k-1);
+          tmp1 = INTEGER_RO(VECTOR_ELT(lookup, k-1));
           for (int m=0; m<count[k-1]; ++m) {
-            INTEGER(f1__)[thislen] = i+1;
-            INTEGER(f2__)[thislen] = INTEGER(tmp1)[m];
+            f1i[thislen] = i+1;
+            f2i[thislen] = tmp1[m];
             ++thislen;
           }
         }
         for (int j=k+1; j<=to[i]; ++j) {
-          tmp2 = VECTOR_ELT(type_lookup, j-1);
+          tmp2 = INTEGER_RO(VECTOR_ELT(type_lookup, j-1));
           for (int m=0; m<type_count[j-1]; ++m) {
-            INTEGER(f1__)[thislen] = i+1;
-            INTEGER(f2__)[thislen] = INTEGER(tmp2)[m];
+            f1i[thislen] = i+1;
+            f2i[thislen] = tmp2[m];
             ++thislen;
           }
         }
         // dint go through any loops above
         if (len == thislen) {
-          INTEGER(f1__)[thislen] = i+1;
-          INTEGER(f2__)[thislen] = nomatch;
+          f1i[thislen] = i+1;
+          f2i[thislen] = nomatch;
           ++thislen;
         }
       }
@@ -432,30 +437,30 @@ SEXP overlaps(SEXP ux, SEXP imatches, SEXP multArg, SEXP typeArg, SEXP nomatchAr
         const int k=from[i];
         if (k > 0) {
           if (k == to[i]) {
-            tmp1 = VECTOR_ELT(lookup, k-1);
+            tmp1 = INTEGER_RO(VECTOR_ELT(lookup, k-1));
             for (int j=0; j<count[k-1]; ++j) {
-              INTEGER(f1__)[thislen] = i+1;
-              INTEGER(f2__)[thislen] = INTEGER(tmp1)[j];
+              f1i[thislen] = i+1;
+              f2i[thislen] = tmp1[j];
               ++thislen;
             }
           } else if (k < to[i]) {
             int j=0, m=0;
-            tmp1 = VECTOR_ELT(lookup, k-1);
-            tmp2 = VECTOR_ELT(lookup, to[i]-1);
+            tmp1 = INTEGER_RO(VECTOR_ELT(lookup, k-1));
+            tmp2 = INTEGER_RO(VECTOR_ELT(lookup, to[i]-1));
             while (j<count[k-1] && m<count[to[i]-1]) {
-              if ( INTEGER(tmp1)[j] == INTEGER(tmp2)[m] ) {
-                INTEGER(f1__)[thislen] = i+1;
-                INTEGER(f2__)[thislen] = INTEGER(tmp1)[j];
+              if ( tmp1[j] == tmp2[m] ) {
+                f1i[thislen] = i+1;
+                f2i[thislen] = tmp1[j];
                  ++thislen; ++j; ++m;
-               } else if ( INTEGER(tmp1)[j] > INTEGER(tmp2)[m] ) {
+               } else if ( tmp1[j] > tmp2[m] ) {
                  ++m;
                } else ++j;
              }
            }
          }
          if (len == thislen) {
-           INTEGER(f1__)[thislen] = i+1;
-           INTEGER(f2__)[thislen] = nomatch;
+           f1i[thislen] = i+1;
+           f2i[thislen] = nomatch;
            ++thislen;
          }
       }
@@ -469,15 +474,15 @@ SEXP overlaps(SEXP ux, SEXP imatches, SEXP multArg, SEXP typeArg, SEXP nomatchAr
     case START: case END:
       for (int i=0; i<rows; ++i) {
         const int len = thislen;
-        INTEGER(f1__)[thislen] = i+1;
+        f1i[thislen] = i+1;
         const int k = (from[i]>0) ? from[i] : 1;
         if (k <= to[i]) { // count[k-1] is equal to type_count[k-1] and will always be >0, so no length check necessary.
-          tmp1 = VECTOR_ELT(lookup, k-1);
-          INTEGER(f2__)[thislen] = INTEGER(tmp1)[0];
+          tmp1 = INTEGER_RO(VECTOR_ELT(lookup, k-1));
+          f2i[thislen] = tmp1[0];
           ++thislen;
         }
         if (len == thislen) {
-          INTEGER(f2__)[thislen] = nomatch;
+          f2i[thislen] = nomatch;
           ++thislen;
         }
       }
@@ -486,30 +491,30 @@ SEXP overlaps(SEXP ux, SEXP imatches, SEXP multArg, SEXP typeArg, SEXP nomatchAr
     case EQUAL :
       for (int i=0; i<rows; ++i) {
         const int len = thislen;
-        INTEGER(f1__)[thislen] = i+1;
+        f1i[thislen] = i+1;
         if (from[i] > 0 && to[i] > 0) {
           const int k = from[i];
           if (k == to[i]) {
-            tmp1 = VECTOR_ELT(lookup, k-1);
-            INTEGER(f2__)[thislen] = INTEGER(tmp1)[0];
+            tmp1 = INTEGER_RO(VECTOR_ELT(lookup, k-1));
+            f2i[thislen] = tmp1[0];
             ++thislen;
           } else if (k < to[i]) {
             int j=0, m=0;
-            tmp1 = VECTOR_ELT(lookup, k-1);
-            tmp2 = VECTOR_ELT(type_lookup, to[i]-1);
+            tmp1 = INTEGER_RO(VECTOR_ELT(lookup, k-1));
+            tmp2 = INTEGER_RO(VECTOR_ELT(type_lookup, to[i]-1));
             while (j<count[k-1] && m<type_count[to[i]-1]) {
-              if ( INTEGER(tmp1)[j] == INTEGER(tmp2)[m] ) {
-                INTEGER(f2__)[thislen] = INTEGER(tmp1)[j];
+              if ( tmp1[j] == tmp2[m] ) {
+                f2i[thislen] = tmp1[j];
                  ++thislen; ++j; ++m;
                  break;
-               } else if ( INTEGER(tmp1)[j] > INTEGER(tmp2)[m] ) {
+               } else if ( tmp1[j] > tmp2[m] ) {
                  ++m;
                } else ++j;
              }
            }
          }
          if (len == thislen) {
-           INTEGER(f2__)[thislen] = nomatch;
+           f2i[thislen] = nomatch;
            ++thislen;
          }
       }
@@ -518,18 +523,18 @@ SEXP overlaps(SEXP ux, SEXP imatches, SEXP multArg, SEXP typeArg, SEXP nomatchAr
     case ANY:
       for (int i=0; i<rows; ++i) {
         const int len = thislen;
-        INTEGER(f1__)[thislen] = i+1;
+        f1i[thislen] = i+1;
         const int k = (from[i]>0) ? from[i] : 1;
         for (int j=k; j<=to[i]; ++j) {
           if (type_count[j-1]) {
-            tmp2 = VECTOR_ELT(type_lookup, j-1);
-            INTEGER(f2__)[thislen] = INTEGER(tmp2)[0];
+            tmp2 = INTEGER_RO(VECTOR_ELT(type_lookup, j-1));
+            f2i[thislen] = tmp2[0];
             ++thislen;
             break;
           }
         }
         if (len == thislen) {
-          INTEGER(f2__)[thislen] = nomatch;
+          f2i[thislen] = nomatch;
           ++thislen;
         }
       }
@@ -538,30 +543,30 @@ SEXP overlaps(SEXP ux, SEXP imatches, SEXP multArg, SEXP typeArg, SEXP nomatchAr
     case WITHIN:
       for (int i=0; i<rows; ++i) {
         const int len = thislen;
-        INTEGER(f1__)[thislen] = i+1;
+        f1i[thislen] = i+1;
         const int k = from[i];
         if (k > 0) {
           if (k == to[i] && count[k-1]) {
-            tmp1 = VECTOR_ELT(lookup, k-1);
-            INTEGER(f2__)[thislen] = INTEGER(tmp1)[0];
+            tmp1 = INTEGER_RO(VECTOR_ELT(lookup, k-1));
+            f2i[thislen] = tmp1[0];
             ++thislen;
           } else if (k < to[i]) {
             int j=0, m=0;
-            tmp1 = VECTOR_ELT(lookup, k-1);
-            tmp2 = VECTOR_ELT(lookup, to[i]-1);
+            tmp1 = INTEGER_RO(VECTOR_ELT(lookup, k-1));
+            tmp2 = INTEGER_RO(VECTOR_ELT(lookup, to[i]-1));
             while (j<count[k-1] && m<count[to[i]-1]) {
-              if ( INTEGER(tmp1)[j] == INTEGER(tmp2)[m] ) {
-                INTEGER(f2__)[thislen] = INTEGER(tmp1)[j];
+              if ( tmp1[j] == tmp2[m] ) {
+                f2i[thislen] = tmp1[j];
                  ++thislen; ++j; ++m;
                  break;
-               } else if ( INTEGER(tmp1)[j] > INTEGER(tmp2)[m] ) {
+               } else if ( tmp1[j] > tmp2[m] ) {
                  ++m;
                } else ++j;
              }
            }
         }
         if (len == thislen) {
-          INTEGER(f2__)[thislen] = nomatch;
+          f2i[thislen] = nomatch;
           ++thislen;
         }
       }
@@ -575,15 +580,15 @@ SEXP overlaps(SEXP ux, SEXP imatches, SEXP multArg, SEXP typeArg, SEXP nomatchAr
     case START: case END:
       for (int i=0; i<rows; ++i) {
         const int len = thislen;
-        INTEGER(f1__)[thislen] = i+1;
+        f1i[thislen] = i+1;
         const int k = (from[i]>0) ? from[i] : 1;
         if (k <= to[i]) { // count[k-1] is equal to type_count[k-1] and will always be >0, so no length check necessary.
-          tmp1 = VECTOR_ELT(lookup, k-1);
-          INTEGER(f2__)[thislen] = INTEGER(tmp1)[count[k-1]-1];
+          tmp1 = INTEGER_RO(VECTOR_ELT(lookup, k-1));
+          f2i[thislen] = tmp1[count[k-1]-1];
           ++thislen;
         }
         if (len == thislen) {
-          INTEGER(f2__)[thislen] = nomatch;
+          f2i[thislen] = nomatch;
           ++thislen;
         }
       }
@@ -600,30 +605,30 @@ SEXP overlaps(SEXP ux, SEXP imatches, SEXP multArg, SEXP typeArg, SEXP nomatchAr
       // call Rf_PrintValue(val) # for SEXP objects, to print whole vector/vals
       for (int i=0; i<rows; ++i) {
         const int len = thislen;
-        INTEGER(f1__)[thislen] = i+1;
+        f1i[thislen] = i+1;
         if (from[i] > 0 && to[i] > 0) {
           const int k = from[i];
           if (k == to[i]) {
-            tmp1 = VECTOR_ELT(lookup, k-1);
-            INTEGER(f2__)[thislen] = INTEGER(tmp1)[count[k-1]-1];
+            tmp1 = INTEGER_RO(VECTOR_ELT(lookup, k-1));
+            f2i[thislen] = tmp1[count[k-1]-1];
             ++thislen;
           } else if (k < to[i]) {
-            tmp1 = VECTOR_ELT(lookup, k-1);
-            tmp2 = VECTOR_ELT(type_lookup, to[i]-1);
+            tmp1 = INTEGER_RO(VECTOR_ELT(lookup, k-1));
+            tmp2 = INTEGER_RO(VECTOR_ELT(type_lookup, to[i]-1));
             int j=count[k-1]-1, m=type_count[to[i]-1]-1; // bug fix, k=from[i] but should be to[i]
             while (j>=0 && m>=0) {
-              if ( INTEGER(tmp1)[j] == INTEGER(tmp2)[m] ) {
-                INTEGER(f2__)[thislen] = INTEGER(tmp1)[j];
+              if ( tmp1[j] == tmp2[m] ) {
+                f2i[thislen] = tmp1[j];
                  ++thislen; --j; --m;
                  break;
-               } else if ( INTEGER(tmp1)[j] < INTEGER(tmp2)[m] ) {
+               } else if ( tmp1[j] < tmp2[m] ) {
                  --m;
                } else --j;
              }
            }
          }
          if (len == thislen) {
-           INTEGER(f2__)[thislen] = nomatch;
+           f2i[thislen] = nomatch;
            ++thislen;
          }
       }
@@ -635,18 +640,18 @@ SEXP overlaps(SEXP ux, SEXP imatches, SEXP multArg, SEXP typeArg, SEXP nomatchAr
       // case ANY:
       // for (int i=0; i<rows; ++i) {
       //   len = thislen;
-      //   INTEGER(f1__)[thislen] = i+1;
-      //   INTEGER(f2__)[thislen] = 0;
+      //   f1i[thislen] = i+1;
+      //   f2i[thislen] = 0;
       //   // k = (from[i]>0) ? from[i] : 1;
       //   k = from[i];
       //   for (int j=k; j<=to[i]; ++j) {
       //     if (type_count[j-1]) {
-      //       tmp2 = VECTOR_ELT(type_lookup, j-1);
-      //       INTEGER(f2__)[thislen] = (INTEGER(f2__)[thislen] < INTEGER(tmp2)[type_count[j-1]-1]) ? INTEGER(tmp2)[type_count[j-1]-1] : INTEGER(f2__)[thislen];
+      //       tmp2 = INTEGER_RO(VECTOR_ELT(type_lookup, j-1));
+      //       f2i[thislen] = (f2i[thislen] < tmp2[type_count[j-1]-1]) ? tmp2[type_count[j-1]-1] : f2i[thislen];
       //     }
       //   }
-      //   if (INTEGER(f2__)[thislen] == 0)
-      //     INTEGER(f2__)[thislen] = nomatch;
+      //   if (f2i[thislen] == 0)
+      //     f2i[thislen] = nomatch;
       //   ++thislen;
       // }
       // break;
@@ -654,30 +659,30 @@ SEXP overlaps(SEXP ux, SEXP imatches, SEXP multArg, SEXP typeArg, SEXP nomatchAr
     case ANY:
       for (int i=0; i<rows; ++i) {
         const int len = thislen;
-        INTEGER(f1__)[thislen] = i+1;
+        f1i[thislen] = i+1;
         const int k = (from[i]>0) ? from[i] : 1;
         if (k <= to[i]) {
           if (k==to[i] && count[k-1]) {
-            tmp1 = VECTOR_ELT(lookup, k-1);
-            INTEGER(f2__)[thislen] = INTEGER(tmp1)[count[k-1]-1];
+            tmp1 = INTEGER_RO(VECTOR_ELT(lookup, k-1));
+            f2i[thislen] = tmp1[count[k-1]-1];
             ++thislen;
           } else {
             for (int j=to[i]; j>k; --j) {
               if (type_count[j-1]) {
-                tmp2 = VECTOR_ELT(type_lookup, j-1);
-                INTEGER(f2__)[thislen] = INTEGER(tmp2)[0]; // tmp2 will be length 1
+                tmp2 = INTEGER_RO(VECTOR_ELT(type_lookup, j-1));
+                f2i[thislen] = tmp2[0]; // tmp2 will be length 1
                 ++thislen; break;
               }
             }
             if (len == thislen && count[k-1]) {
-              tmp1 = VECTOR_ELT(lookup, k-1);
-              INTEGER(f2__)[thislen] = INTEGER(tmp1)[count[k-1]-1];
+              tmp1 = INTEGER_RO(VECTOR_ELT(lookup, k-1));
+              f2i[thislen] = tmp1[count[k-1]-1];
               ++thislen;
             }
           }
         }
         if (len == thislen) {
-          INTEGER(f2__)[thislen] = nomatch;
+          f2i[thislen] = nomatch;
           ++thislen;
         }
       }
@@ -686,30 +691,30 @@ SEXP overlaps(SEXP ux, SEXP imatches, SEXP multArg, SEXP typeArg, SEXP nomatchAr
     case WITHIN:
       for (int i=0; i<rows; ++i) {
         const int len = thislen;
-        INTEGER(f1__)[thislen] = i+1;
+        f1i[thislen] = i+1;
         const int k = from[i];
         if (k > 0) {
           if (k == to[i] && count[k-1]) {
-            tmp1 = VECTOR_ELT(lookup, k-1);
-            INTEGER(f2__)[thislen] = INTEGER(tmp1)[count[k-1]-1];
+            tmp1 = INTEGER_RO(VECTOR_ELT(lookup, k-1));
+            f2i[thislen] = tmp1[count[k-1]-1];
             ++thislen;
           } else if (k < to[i]) {
-            tmp1 = VECTOR_ELT(lookup, k-1);
-            tmp2 = VECTOR_ELT(lookup, to[i]-1);
+            tmp1 = INTEGER_RO(VECTOR_ELT(lookup, k-1));
+            tmp2 = INTEGER_RO(VECTOR_ELT(lookup, to[i]-1));
             int j=count[k-1]-1, m=count[to[i]-1]-1;
             while (j>=0 && m>=0) {
-              if ( INTEGER(tmp1)[j] == INTEGER(tmp2)[m] ) {
-                INTEGER(f2__)[thislen] = INTEGER(tmp1)[j];
+              if ( tmp1[j] == tmp2[m] ) {
+                f2i[thislen] = tmp1[j];
                  ++thislen; --j; --m;
                  break;
-               } else if ( INTEGER(tmp1)[j] < INTEGER(tmp2)[m] ) {
+               } else if ( tmp1[j] < tmp2[m] ) {
                  --m;
                } else --j;
              }
            }
          }
          if (len == thislen) {
-           INTEGER(f2__)[thislen] = nomatch;
+           f2i[thislen] = nomatch;
            ++thislen;
          }
       }
@@ -719,7 +724,6 @@ SEXP overlaps(SEXP ux, SEXP imatches, SEXP multArg, SEXP typeArg, SEXP nomatchAr
     break;
   default: internal_error(__func__, "unknown mult: %d", mult); // # nocov
   } else if (totlen) {
-    int *f1i = INTEGER(f1__), *f2i = INTEGER(f2__);
     for (R_len_t i = 0; i < totlen; ++i) f1i[i] = i+1;
     for (R_len_t i = 0; i < totlen; ++i) f2i[i] = nomatch;
   }
