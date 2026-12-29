@@ -54,7 +54,7 @@ local({
     "DT = data.table(a = 1)",
     "DT[,a:=1]"                       # no
   ), f)
-  source(f, local = TRUE, echo = TRUE)
+  source(f, local = TRUE, echo = TRUE, keep.source = TRUE)
 })
 
 # child class of data.table doesn't induce unintended print, #3029
