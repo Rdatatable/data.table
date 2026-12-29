@@ -108,6 +108,9 @@
 
 27. Grouped `sd()` and `var()` on `integer64` columns now return the correct value when optimized by GForce, [#8010](https://github.com/Rdatatable/data.table/issues/8010). Previously they read the `integer64` values as doubles, returning 0, or `NA` for groups containing negative values. Thanks to @Anshv784 for the report and fix.
 
+11. `.NAUTRAL` now unpacks early enough to detect common columns, the same as `on=` join, [#6667] (https://github.com/Rdatatable/data.table/issues/6667). Thanks you @MichaelChirico for the report and @aam936 for the fix. 
+
+
 ### Notes
 
 1. {data.table} now depends on R 3.5.0 (2018).
