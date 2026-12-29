@@ -951,19 +951,6 @@ void fwriteMain(fwriteMainArgs args)
   if (verbose)
     DTPRINT(_("Initialization done in %.3fs\n"), 1.0 * (wallclock() - t0));
 
-  // empty file is test in fwrite.R
-  if (args.nrow == 0) {
-    if (verbose)
-      DTPRINT(_("No data rows present (nrow==0)\n"));
-    free(buffPool);
-#ifndef NOZLIB
-    free(zbuffPool);
-#endif
-    if (f != -1 && CLOSE(f))
-      STOP(_("%s: '%s'"), strerror(errno), args.filename); // # nocov
-    return;
-  }
-
   // Write rows ----
 
   t0 = wallclock();
@@ -976,6 +963,10 @@ void fwriteMain(fwriteMainArgs args)
   int failed_write = 0;    // same. could use +ve and -ve in the same code but separate it out to trace Solaris problem, #3931
 
 // main parallel loop ----
+  if (args.nrow == 0) {
+    // empty file is test in fwrite.R
+    if (verbose) DTPRINT(_("No data rows present (nrow==0)\n"));
+  } else
 #pragma omp parallel for ordered num_threads(nth) schedule(dynamic)
   for(int64_t start = 0; start < args.nrow; start += rowsPerBatch) {
     int me = omp_get_thread_num();

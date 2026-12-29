@@ -1522,6 +1522,28 @@ test(6001.893, frollapply(FUN=sd, adaptive=TRUE, c(1:2,NA), c(2,0,2)), c(NA_real
 test(6001.894, frollapply(FUN=sd, adaptive=TRUE, c(1:2,NA), c(2,0,2), na.rm=TRUE), c(NA_real_,NA_real_,NA_real_))
 test(6001.895, frollapply(FUN=sd, adaptive=TRUE, c(1:2,NA_real_), c(2,0,2), na.rm=TRUE, partial=TRUE), c(NA_real_,NA_real_,NA_real_))
 
+# n==0 with align='left' wrote out of bounds and returned wrong first value #8006
+test(6001.911, frollmean(1:3, 0, align="left", fill=99), c(NaN,NaN,NaN))
+test(6001.912, frollmean(1:3, 0, align="left", fill=99, algo="exact"), c(NaN,NaN,NaN))
+test(6001.921, frollsum(1:3, 0, align="left", fill=99), c(0,0,0))
+test(6001.922, frollsum(1:3, 0, align="left", fill=99, algo="exact"), c(0,0,0))
+test(6001.931, frollmax(1:3, 0, align="left", fill=99), c(-Inf,-Inf,-Inf))
+test(6001.932, frollmax(1:3, 0, align="left", fill=99, algo="exact"), c(-Inf,-Inf,-Inf))
+test(6001.941, frollmin(1:3, 0, align="left", fill=99), c(Inf,Inf,Inf))
+test(6001.942, frollmin(1:3, 0, align="left", fill=99, algo="exact"), c(Inf,Inf,Inf))
+test(6001.951, frollprod(1:3, 0, align="left", fill=99), c(1,1,1))
+test(6001.952, frollprod(1:3, 0, align="left", fill=99, algo="exact"), c(1,1,1))
+test(6001.961, frollmedian(1:3, 0, align="left", fill=99), c(NA_real_,NA_real_,NA_real_))
+test(6001.962, frollmedian(1:3, 0, align="left", fill=99, algo="exact"), c(NA_real_,NA_real_,NA_real_))
+test(6001.971, frollvar(1:3, 0, align="left", fill=99), c(NA_real_,NA_real_,NA_real_))
+test(6001.972, frollvar(1:3, 0, align="left", fill=99, algo="exact"), c(NA_real_,NA_real_,NA_real_))
+test(6001.981, frollsd(1:3, 0, align="left", fill=99), c(NA_real_,NA_real_,NA_real_))
+test(6001.982, frollsd(1:3, 0, align="left", fill=99, algo="exact"), c(NA_real_,NA_real_,NA_real_))
+test(6001.991, frollmax(1:3, c(0,2), align="left"), list(c(-Inf,-Inf,-Inf), c(2,3,NA)))
+test(6001.992, frollmax(1:3, 0, align="center", fill=99), c(-Inf,-Inf,-Inf))
+test(6001.993, frollapply(1:3, 0, FUN=sum, align="left", fill=99), c(0L,0L,0L))
+test(6001.994, frollapply(1:3, 0, FUN=sum, align="center", fill=99), c(0L,0L,0L))
+
 # frollmedian
 rollmedian = function(x, k, na.rm=FALSE) {
   ans = rep(NA_real_, length(x))

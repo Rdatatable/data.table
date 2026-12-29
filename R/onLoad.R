@@ -143,6 +143,8 @@ getRversion = function(...) stopf("Reminder to data.table developers: don't use 
 # 4) Defining getRversion with a stopf() here helps prevent new switches on getRversion() being added in future. Easily circumvented but the point is to issue the message above.
 
 .onUnload = function(libpath) {
+  # collect any outstanding hash tables with finalizers before unmapping the shared library, #7975
+  gc(full = TRUE)
   library.dynam.unload("data.table", libpath)
 }
 

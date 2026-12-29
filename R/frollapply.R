@@ -437,7 +437,7 @@ frollapply = function(X, N, FUN, ..., by.column=TRUE, fill=NA, align=c("right","
         ansmask = rev(ansmask)
         ansi = which(ansmask)
       } else if (align!="right") { ## must be non-adaptive bc adaptive don't support align=center
-        ansmask = shift(ansmask, if (align=="left") 1L-thisn else -floor(thisn/2L), fill=FALSE, type="shift")
+        ansmask = shift(ansmask, if (align=="left") min(1L-thisn, 0L) else -floor(thisn/2L), fill=FALSE, type="shift")
         ansi = which(ansmask)
       }
       ## fill
