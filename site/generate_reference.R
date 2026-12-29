@@ -44,6 +44,8 @@ topic_links = character()
 for (topic in all_info) topic_links[topic$aliases] = paste0('reference/', topic$name, '.html')
 
 html_meta = xfun::yaml_load(readLines('site/_litedown.yml'))$output$html$meta
+# drop litedown-specific entries: '-*' (reset defaults) and '@name' (built-in assets)
+html_meta[c('css', 'js')] = lapply(html_meta[c('css', 'js')], grep, pattern = '^[-@]', invert = TRUE, value = TRUE)
 # taken from knitr::pat_html() to match what Rd2HTML(Rhtml = TRUE) generates
 Rhtml.begin = "^\\s*<!--\\s*begin.rcode\\s*(.*)"
 Rhtml.end = "^\\s*end.rcode\\s*-->"
@@ -86,7 +88,7 @@ for (rd_file in rd_files) {
       xml_add_child(html_head, tag)
   }
 
-  for (css in html_meta$css2) {
+  for (css in html_meta$css) {
     link = xml_add_child(html_head, "link")
     xml_set_attrs(link, list(
       rel = "stylesheet",
@@ -94,7 +96,7 @@ for (rd_file in rd_files) {
     ))
   }
 
-  for (js in html_meta$js2) {
+  for (js in html_meta$js) {
     script = xml_add_child(html_head, "script")
     xml_set_attr(script, 'src', js)
   }
