@@ -95,6 +95,59 @@ test_that("aggregate dt", { expect_true(nrow(aggr(gen())) < 100) })
 
 If `data.table` is in Suggests (but not Imports) then you need to declare `.datatable.aware=TRUE` in one of the R/* files to avoid "object not found" errors when testing via `testthat::test_package` or `testthat::test_check`.
 
+## Limiting threads during package checks
+
+By default, `data.table` can use multiple threads. On CRAN, this can cause `R CMD check` NOTEs reporting that CPU time exceeds elapsed time in your tests, examples or vignettes. To avoid these, limit the number of threads used by `data.table` with `setDTthreads()`. CRAN allows up to 2 threads in total. If no other threads are running, `setDTthreads(2)` is acceptable. The examples below use `setDTthreads(1)`.
+
+### Tests
+
+Add the following line at the beginning of each of your `tests/*.R` files:
+
+```r
+data.table::setDTthreads(1)
+```
+
+If you are using `testthat`, add this line before calling `test_check()` in `tests/testthat.R`.
+
+### Examples
+
+`setDTthreads()` invisibly returns the previous setting, so restore it afterwards, since users can run examples in their own R session with `example()`.
+
+In the `\examples` section of your `man/*.Rd` files, use `\dontshow{}` to run the setup and cleanup code without displaying it in the documentation:
+
+```rd
+\examples{
+  \dontshow{.old.th = data.table::setDTthreads(1)}
+  dt = gen()
+  aggr(dt)
+  \dontshow{data.table::setDTthreads(.old.th); rm(.old.th)}
+}
+```
+
+### Vignettes
+
+In vignettes, set the number of threads in a setup chunk and restore the previous setting in the final chunk. Use `echo = FALSE, message = FALSE` to hide the code and its messages from the rendered vignette.
+
+At the beginning of the vignette:
+
+````markdown
+```{r, echo = FALSE, message = FALSE}
+.old.th = data.table::setDTthreads(1)
+```
+````
+
+At the end of the vignette:
+
+````markdown
+```{r, echo = FALSE, message = FALSE}
+data.table::setDTthreads(.old.th)
+```
+````
+
+Note that `setDTthreads()` only controls the number of threads used by `data.table` in the current R process. If your package also uses parallel processing, limit both the number of workers and the number of threads per worker so that the total does not exceed 2 during CRAN checks.
+
+See `?setDTthreads` for further details.
+
 ## Dealing with "undefined global functions or variables" {#globals}
 
 `data.table`'s use of R's deferred evaluation (especially on the left-hand side of `:=`) is not well-recognised by `R CMD check`. This results in `NOTE`s like the following during package check:
