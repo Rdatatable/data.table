@@ -218,3 +218,8 @@ test(6.3, tryCatch(DT[data.table(b="y")], error=conditionCall)[[1L]], quote(`[.d
 test(6.4, DT[data.table(b="y"), on=.NATURAL, a, verbose=TRUE], 2L, output="natural join using")
 test(6.5, DT[.(c("y","q")), on="b", which=NA], 2L)
 rm(DT, cols)
+
+# row subset of x moved into .plan_subset() and .invert_notjoin() #852
+DT = data.table(a=1:3, b=4:6)
+test(7.1, copy(DT)[5L, a := 1L], error="i[1] is 5 which is out of range [1,nrow=3]")
+test(7.2, DT[.(2:3), on="a", b, allow.cartesian=stop("forced")], 5:6)
