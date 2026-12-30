@@ -52,6 +52,27 @@
 
 15. `isoweek()` and `isoyear()` are much faster (e.g. 25x and 45x) by computing the result with date arithmetic instead of `format()`. Thanks @m-muecke for the PR.
 
+16. Selecting a single column with `DT[i, col]` or `DT[, col]` is faster on small results (e.g. 2x and 3x) by returning the column directly, [#5650](https://github.com/Rdatatable/data.table/issues/5650). Queries that leave other `[` arguments such as `mult`, `roll`, `nomatch`, `which` and `with` at their defaults also have less overhead. Thanks @MLopez-Ibanez for the report and @ben-schwen for the PR.
+
+    ```r
+    DT = data.table(a=runif(1e4), b=as.character(runif(1e4)))
+    index = runif(1e4) <= 0.5
+    idx = sample(1e4, 100L)
+    microbenchmark::microbenchmark(DT[index, a], DT[idx, a], DT[, a], DT[["a"]][index], times=1000L)
+    # Unit: microseconds
+    #                  expr    min     lq   mean median    uq    max neval
+    #  before: DT[index, a] 247.90 324.80 480.00 424.30 550.6 4050.0  1000
+    #  after:  DT[index, a] 102.30 136.60 209.90 193.90 239.8 1251.0  1000
+    #
+    #  before: DT[idx, a]   225.70 267.50 397.20 341.60 445.7 4337.0  1000
+    #  after:  DT[idx, a]    81.73  94.61 133.30 110.10 147.4  649.0  1000
+    #
+    #  before: DT[, a]      260.80 311.30 463.20 384.10 503.2 4164.0  1000
+    #  after:  DT[, a]       48.11  60.79 109.00 105.70 125.3  964.8  1000
+    #
+    #  DT[["a"]][index]      21.26  52.21  94.76  86.47 115.0 3478.0  2000
+    ```
+
 ### BUG FIXES
 
 1. `fread()` with `skip=0` and `(header=TRUE|FALSE)` no longer skips the first row when it has fewer fields than subsequent rows, [#7463](https://github.com/Rdatatable/data.table/issues/7463). Thanks @emayerhofer for the report and @ben-schwen for the fix.
@@ -146,6 +167,8 @@
 ### NOTES
 
 1. Handled OpenMP deprecation of `master` construct, [#7882](https://github.com/Rdatatable/data.table/pull/7882). Thanks @TimTaylor for the PR.
+
+2. `[.data.table` has been split into smaller internal functions, one for each stage of a query, which makes it easier to understand, test and optimize, [#852](https://github.com/Rdatatable/data.table/issues/852). The cyclomatic complexity of `[.data.table` itself drops from 888 to 80. Its behavior is unchanged. Thanks @arunsrinivasan for the report, @jangorecki, @ColeMiller1 and @MichaelChirico for suggestions, and @ben-schwen for the PRs.
 
 ## data.table [v1.18.4](https://github.com/Rdatatable/data.table/milestone/45) (6 May 2026)
 
