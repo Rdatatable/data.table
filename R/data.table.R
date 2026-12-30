@@ -2442,6 +2442,64 @@ class(.fill_grouped_SDenv) = "dt_query_helper"
 }
 class(.eval_grouped) = "dt_query_helper"
 
+# finalize a grouped query:
+#   * :=: assign GForce results, update the keys and indices of x
+#   * otherwise name the columns of the result and key it when the groups are sorted
+.finalize_grouped = function(q, ans) {
+  x = q$x
+  names_x = q$names_x
+  verbose = q$verbose
+  irows = q$irows
+  keyby = q$keyby
+  byjoin = q$byjoin
+  byval = q$byval
+  bysub = q$bysub
+  bysubl = q$bysubl
+  bynames = q$bynames
+  allbyvars = q$allbyvars
+  bysameorder = q$bysameorder
+  groups = q$groups
+  grpcols = q$grpcols
+  g = q$g
+  o__ = q$o__
+  f__ = q$f__
+  len__ = q$len__
+  GForce = q$GForce
+  jsub = q$jsub
+  jvnames = q$jvnames
+  lhs = q$lhs
+  cols = q$cols
+  newnames = q$newnames
+  suppPrint = q$suppPrint
+  if (!is.null(lhs)) {
+    if (GForce) { # GForce should work with := #1414
+      jvals = .gforce_assign_values(ans, length(g), len__, jsub, lhs)
+      .Call(Cassign, x, .group_rows(f__, len__, o__, irows), lhs, newnames, jvals)
+    }
+    .drop_stale_key_index(x, names_x[cols])
+    if (keyby) .setkey_after_assign(x, bysubl, names_x, verbose)
+    return(suppPrint(x))
+  }
+  if (is.null(ans)) {
+    ans = as.data.table.list(lapply(groups, `[`, 0L))  # side-effects only such as test 168
+    setnames(ans,seq_along(bynames),bynames)   # TO DO: why doesn't groups have bynames in the first place?
+    return(ans)
+  }
+  setattr(ans,"row.names",.set_row_names(length(ans[[1L]])))
+  setattr(ans,"class",class(x)) # fix for #64
+  .grouped_make_names(ans, bynames, jvnames)
+  if (byjoin && keyby && !bysameorder) {
+    if (verbose) {last.started.at=proc.time();catf("setkey() afterwards for keyby=.EACHI ... ");flush.console()}
+    setkeyv(ans,names(ans)[seq_along(byval)])
+    if (verbose) {cat(timetaken(last.started.at),"\n"); flush.console()}
+  } else if (.by_result_is_keyable(x, keyby, bysameorder, byjoin, allbyvars, bysub)) {
+    grpnames = names(ans)[seq_along(grpcols)]
+    if (!any(grpnames %chin% duplicated_values(names(ans)))) setattr(ans, "sorted", grpnames)
+  }
+  setalloccol(ans)   # TODO: overallocate in dogroups in the first place and remove this line
+}
+class(.finalize_grouped) = "dt_query_helper"
+
 # rows of x covered by the groups: f__/len__ index o__ if x was reordered for grouping, and irows if i subset x
 .group_rows = function(f__, len__, o__, irows) {
   rows = vecseq(f__,len__,NULL)
@@ -2519,6 +2577,7 @@ class(.grouped_make_names) = "dt_query_helper"
   # ..selfcount <<- ..selfcount+1  # in dev, we check no self calls, each of which doubles overhead, or could
   # test explicitly if the caller is [.data.table (even stronger test. TO DO.)
   # the drop is to sink drop argument when dispatching to [.data.frame; using '...' stops test 147
+  ## 1. capture what only this frame has: missing(), parent.frame(), substitute() and the frame itself as q, #852
   # missing() is only valid in this frame, so it is captured once here and code moved into helpers uses these flags, #852.
   #   Keep them in sync when an argument is reassigned below: assigning a value clears missingness, `x = substitute()` restores it.
   missing_i = missing(i)
@@ -2537,6 +2596,7 @@ class(.grouped_make_names) = "dt_query_helper"
   x_sub = substitute(x)  # for := to assign a re-allocated x back to the caller
   # the state of the query is this frame: stage helpers read and write it through q, e.g. q$irows
   q = environment()
+  ## 2. [.data.frame fallback, argument checks, by=/keyby=
   # cedta() and nargs() depend on this frame so are evaluated here
   if (!cedta()) return(.cedta_fallback(x, i, j, drop, substitute(j), nargs()))
   if (!missing_verbose) {
@@ -2598,17 +2658,19 @@ class(.grouped_make_names) = "dt_query_helper"
   rollends = args_ok$rollends
   nomatch = args_ok$nomatch
   nomatch0 = args_ok$nomatch0
+  ## 3. analyze j before i, #800
   irows = NULL  # Meaning all rows. We avoid creating 1:nrow(x) for efficiency.
   notjoin = FALSE
   rightcols = leftcols = integer()
   optimizedSubset = FALSE ## flag: tells whether a normal query was optimized into a join.
-  # the query state that stage helpers use, so R CMD check does not complain
-  xo = indices__ = f__ = len__ = NULL                                         # joins (i stage) and groups
-  root = lhs = cols = newnames = NULL                                         # j and :=
-  suppPrint = identity
-  ansvars = sdvars = use.I = jvnames = NULL                                   # j
-  bynames = allbyvars = bysubl = byindex = bysameorder = orderedirows = NULL  # by=
-  jisvars = xjisvars = groups = grpcols = g = GForce = NULL                   # by group
+  # further query state is set by the helpers through q (q$x of an unset x is NULL):
+  #   * joins and groups: xo, indices__, f__, len__, o__
+  #   * j and :=: root, lhs, cols, newnames, suppPrint
+  #   * columns j uses: ansvars, sdvars, use.I, jvnames
+  #   * by=: byval, bynames, allbyvars, bysubl, byindex, bysameorder
+  #   * by group: jisvars, xjisvars, groups, grpcols, g, GForce
+  # only what is read here is initialized, as that costs time
+  ansvars = NULL
   ..syms = NULL
   av = NULL
   jsub = NULL
@@ -2624,6 +2686,7 @@ class(.grouped_make_names) = "dt_query_helper"
   }
   if (!missing_j) .analyze_jsub(q)
 
+  ## 4. the i stage
   isub = NULL
   if (!missing_i) {
     if (is.null(env)) isub = substitute(i) else {
@@ -2639,6 +2702,7 @@ class(.grouped_make_names) = "dt_query_helper"
   } else {  # missing_i
     i = NULL
   }
+  ## 5. the j stage
   names_i = names(i) # value is now stable
   byval = NULL
   xnrow = nrow(x)
@@ -2655,13 +2719,12 @@ class(.grouped_make_names) = "dt_query_helper"
     if (.is_done(r <- .analyze_j(q))) return(.done_value(r))
   }
 
+  ## 6. evaluate j without grouping ...
   SDenv = .new_SDenv(all.vars(jsub), names_x, callenv)
   # hash=TRUE (the default) does seem better as expected using e.g. test 645.  TO DO experiment with 'size' argument
   if (missingby || bynull || (!byjoin && !length(byval))) return(.eval_ungrouped(q, SDenv))
 
-  ###########################################################################
-  # Grouping ...
-  ###########################################################################
+  ## 7. ... or by group
 
   o__ = integer()
   if (".N" %chin% ansvars) stopf("The column '.%1$s' can't be grouped because it conflicts with the special .%1$s variable. Try setnames(DT,'.%1$s','%1$s') first.", "N")
@@ -2675,32 +2738,7 @@ class(.grouped_make_names) = "dt_query_helper"
   # Grouping by i: icols the joins columns (might not need), isdcols (the non join i and used by j), all __ are length x
   # Grouping by by: i is by val, icols NULL, o__ may be subset of x, f__ points to o__ (or x if !length o__)
   # TO DO: setkey could mark the key whether it is unique or not.
-  if (!is.null(lhs)) {
-    if (GForce) { # GForce should work with := #1414
-      jvals = .gforce_assign_values(ans, length(g), len__, jsub, lhs)
-      .Call(Cassign, x, .group_rows(f__, len__, o__, irows), lhs, newnames, jvals)
-    }
-    .drop_stale_key_index(x, names_x[cols])
-    if (keyby) .setkey_after_assign(x, bysubl, names_x, verbose)
-    return(suppPrint(x))
-  }
-  if (is.null(ans)) {
-    ans = as.data.table.list(lapply(groups, `[`, 0L))  # side-effects only such as test 168
-    setnames(ans,seq_along(bynames),bynames)   # TO DO: why doesn't groups have bynames in the first place?
-    return(ans)
-  }
-  setattr(ans,"row.names",.set_row_names(length(ans[[1L]])))
-  setattr(ans,"class",class(x)) # fix for #64
-  .grouped_make_names(ans, bynames, jvnames)
-  if (byjoin && keyby && !bysameorder) {
-    if (verbose) {last.started.at=proc.time();catf("setkey() afterwards for keyby=.EACHI ... ");flush.console()}
-    setkeyv(ans,names(ans)[seq_along(byval)])
-    if (verbose) {cat(timetaken(last.started.at),"\n"); flush.console()}
-  } else if (.by_result_is_keyable(x, keyby, bysameorder, byjoin, allbyvars, bysub)) {
-    grpnames = names(ans)[seq_along(grpcols)]
-    if (!any(grpnames %chin% duplicated_values(names(ans)))) setattr(ans, "sorted", grpnames)
-  }
-  setalloccol(ans)   # TODO: overallocate in dogroups in the first place and remove this line
+  .finalize_grouped(q, ans)
 }
 
 # setdiff removes duplicate entries, which'll create issues with duplicated names. Use %chin% instead.

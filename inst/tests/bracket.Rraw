@@ -314,3 +314,12 @@ test(17.2, copy(DT)[, s := sum(v), by=g], data.table(g=c(1L,1L,2L), v=1:3, s=c(3
 test(17.3, DT[, head(.SD, 2L), by=g], DT)
 test(17.4, DT[, .(v + 0L), by=g, verbose=TRUE], data.table(g=c(1L,1L,2L), V1=1:3), output="GForce FALSE")
 rm(DT)
+
+# finalizing a grouped query, .finalize_grouped(), #852
+DT = data.table(g=c(2L,2L,1L), v=1:3)
+test(18.1, copy(DT)[, m := max(v), by=g], data.table(g=c(2L,2L,1L), v=1:3, m=c(2L,2L,3L)))
+Y = data.table(g=c(2L,1L))
+test(18.2, DT[Y, on="g", sum(v), keyby=.EACHI], data.table(g=1:2, V1=c(3L,3L), key="g"))
+test(18.3, key(DT[, sum(v), keyby=g]), "g")
+test(18.4, DT[0L, sum(v), by=g], data.table(g=integer(), V1=integer()))
+rm(DT, Y)
