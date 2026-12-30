@@ -742,8 +742,7 @@ class(.resolve_i) = "dt_query_helper"
     )
   } else {
     # isub is a single symbol name such as B in DT[B]
-    i = try(eval(isub, callenv, callenv), silent=TRUE)
-    if (inherits(i,"try-error") || is.function(i)) {
+    not_found = function(e) {
       # must be "not found" since isub is a mere symbol
       col = try(eval(isub, x), silent=TRUE)  # is it a column name?
       msg = if (inherits(col, "try-error")) gettextf(
@@ -755,6 +754,8 @@ class(.resolve_i) = "dt_query_helper"
       )
       stopf("%s. When the first argument inside DT[...] is a single symbol (e.g. DT[var]), data.table looks for var in calling scope.", msg)
     }
+    i = withCallingHandlers(eval(isub, callenv, callenv), error=not_found)
+    if (is.function(i)) not_found()
     q$i = i
   }
   if (restore.N) {
@@ -1917,6 +1918,7 @@ class(.select_all) = "dt_query_helper"
 
   # j was substituted before dealing with i so that := can set allow.cartesian=FALSE (#800) (used above in i logic)
   if (is.null(q$jsub)) return(.done(NULL))
+  if (is.name(q$jsub) && .is_done(r <- .select_column(q))) return(r)
 
   if (!q$with) {
     if (.is_done(r <- .select_with_false(q))) return(r)
@@ -1935,6 +1937,18 @@ class(.select_all) = "dt_query_helper"
   invisible()
 }
 class(.analyze_j) = "dt_query_helper"
+
+# DT[, col] and DT[i, col]: the (subset of the) column is the result, so there is no need to build .SD, #5650
+#   left to the general case: joins, special symbols, unused .SDcols (warns), verbose messages
+.select_column = function(q) {
+  col = as.character(q$jsub)
+  if (!q$with || !q$missingby || !q$missing_SDcols || q$verbose || length(q$leftcols) || col %chin% c(".SD", ".SDall", ".N", ".I", ".GRP", ".NGRP")) return(NULL)
+  w = colnamesInt(q$x, col, skip_absent=TRUE)
+  if (!w) return(NULL)  # not a column: the general case raises the error
+  # CsubsetDT rather than CsubsetVector since it checks for malformed columns, e.g. a nested data.table
+  .done(if (is.null(q$irows)) copy(.subset2(q$x, w)) else .subset2(.Call(CsubsetDT, q$x, q$irows, w), 1L))
+}
+class(.select_column) = "dt_query_helper"
 
 # evaluate j without grouping:
 #   * the subset of x (and i) j needs becomes .SD
@@ -2653,11 +2667,19 @@ class(.grouped_make_names) = "dt_query_helper"
     }
     return(x)
   }
-  args_ok = .check_args(mult, roll, rollends, nomatch, which, with, showProgress, missing_j)
-  roll = args_ok$roll
-  rollends = args_ok$rollends
-  nomatch = args_ok$nomatch
-  nomatch0 = args_ok$nomatch0
+  if (missing(mult) && missing(roll) && missing(rollends) && missing_nomatch && missing(which) && missing(with) && missingby) {
+    # the defaults don't need to be checked
+    .unsafe.opt() #3585
+    roll = 0.0
+    rollends = c(FALSE, TRUE)
+    nomatch0 = FALSE
+  } else {
+    args_ok = .check_args(mult, roll, rollends, nomatch, which, with, showProgress, missing_j)
+    roll = args_ok$roll
+    rollends = args_ok$rollends
+    nomatch = args_ok$nomatch
+    nomatch0 = args_ok$nomatch0
+  }
   ## 3. analyze j before i, #800
   irows = NULL  # Meaning all rows. We avoid creating 1:nrow(x) for efficiency.
   notjoin = FALSE
@@ -2684,7 +2706,10 @@ class(.grouped_make_names) = "dt_query_helper"
       if (missing(jsub)) {j = substitute(); jsub=NULL; missing_j=TRUE} else if (verbose && !is.null(env)) catf("Argument '%s' after substitute: %s\n", "j", deparse1(jsub, collapse="\n"))
     }
   }
-  if (!missing_j) .analyze_jsub(q)
+  if (!missing_j) {
+    if (with && is.name(jsub) && !startsWith(av <- as.character(jsub), "..")) root = ""  # a plain name needs no further analysis
+    else .analyze_jsub(q)
+  }
 
   ## 4. the i stage
   isub = NULL

@@ -323,3 +323,13 @@ test(18.2, DT[Y, on="g", sum(v), keyby=.EACHI], data.table(g=1:2, V1=c(3L,3L), k
 test(18.3, key(DT[, sum(v), keyby=g]), "g")
 test(18.4, DT[0L, sum(v), by=g], data.table(g=integer(), V1=integer()))
 rm(DT, Y)
+
+# DT[i, col] returns the subset of the column directly, #5650
+DT = data.table(a=1:3, f=factor(c("x","y","x")), d=as.Date("2020-01-01")+0:2)
+test(19.1, DT[c(3L,NA), d], as.Date(c("2020-01-03", NA)))
+test(19.2, DT[data.table(a=2L, f="z"), f, on="a"], factor("y", levels=c("x","y")))
+test(19.3, address(DT[, a]) != address(DT$a))
+# checks of the arguments are skipped only when all are missing, also when a caller passes on its own default
+f = function(x, m="first") x[data.table(a=1L), on="a", mult=m, b]
+test(19.4, f(data.table(a=1L, b=1:2)), 1L)
+rm(DT, f)
