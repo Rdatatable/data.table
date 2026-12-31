@@ -14,7 +14,7 @@ setDT(x, keep.rownames=FALSE, key=NULL, check.names=FALSE)
   \item{x}{ A named or unnamed \code{list}, \code{data.frame} or \code{data.table}. }
   \item{keep.rownames}{ For \code{data.frame}s, \code{TRUE} retains the \code{data.frame}'s row names under a new column \code{rn}. \code{keep.rownames = "id"} names the column \code{"id"} instead. } 
   \item{key}{ Character vector of one or more column names which is passed to \code{\link{setkeyv}}. }
-  \item{check.names}{ Just as \code{check.names} in \code{\link{data.frame}}. }
+  \item{check.names}{ Just as \code{check.names} in \code{\link[base]{data.frame}}. }
 }
 
 \details{

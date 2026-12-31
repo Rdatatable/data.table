@@ -181,7 +181,7 @@ It can round to weeks, months, quarters, and years. Similarly, the \code{round}
 and \code{trunc} methods for ITime's are useful for grouping and plotting.
 They can round or truncate to hours and minutes.
 Note for ITime's with 30 seconds, rounding is inconsistent due to rounding off a 5.
-See 'Details' in \code{\link{round}} for more information.
+See 'Details' in \code{\link[base]{round}} for more information.
 
 Functions like \code{week()} and \code{isoweek()} provide week numbering functionality.
 \code{week()} computes completed or fractional weeks within the year,
@@ -236,8 +236,8 @@ Similarly, \code{isoyear()} returns the ISO 8601 year corresponding to the ISO w
 
 \author{ Tom Short, t.short@ieee.org }
 
-\seealso{ \code{\link{as.Date}}, \code{\link{as.POSIXct}},
-  \code{\link{strptime}}, \code{\link{DateTimeClasses}}
+\seealso{ \code{\link[base]{as.Date}}, \code{\link[base]{as.POSIXct}},
+  \code{\link[base]{strptime}}, \code{\link[base]{DateTimeClasses}}
 
 }
 

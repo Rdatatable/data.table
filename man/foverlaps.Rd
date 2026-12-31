@@ -96,7 +96,7 @@ argument should correspond to the columns specified in \code{by.y}. The last
 two columns should be the \emph{interval} columns in both \code{by.x} and
 \code{by.y}. The first interval column in \code{by.x} should always be <= the
 second interval column in \code{by.x}, and likewise for \code{by.y}. The
-\code{\link{storage.mode}} of the interval columns must be either \code{double}
+\code{\link[base]{storage.mode}} of the interval columns must be either \code{double}
 or \code{integer}. It therefore works with \code{bit64::integer64} type as well.
 
 The \code{lookup} generation step could be quite time consuming if the number

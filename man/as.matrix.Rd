@@ -28,12 +28,12 @@ as \code{nrow(x)}.}
 }
 
 \details{
-\code{\link{as.matrix}} is a generic function in base R. It dispatches to
+\code{\link[base]{as.matrix}} is a generic function in base R. It dispatches to
 \code{as.matrix.data.table} if its \code{x} argument is a \code{data.table}.
 
 The method for \code{data.table}s will return a character matrix if there
 are only atomic columns and any non-(numeric/logical/complex) column,
-applying \code{\link{as.vector}} to factors and \code{\link{format}} to other
+applying \code{\link[base]{as.vector}} to factors and \code{\link[base]{format}} to other
 non-character columns. Otherwise, the usual coercion hierarchy (logical <
 integer < double < complex) will be used, e.g., all-logical data frames
 will be coerced to a logical matrix, mixed logical-integer will give an
@@ -45,8 +45,8 @@ A new \code{matrix} containing the contents of \code{x}.
 }
 
 \seealso{
-\code{\link{data.table}}, \code{\link{as.matrix}}, \code{\link{data.matrix}}
-\code{\link{array}}
+\code{\link{data.table}}, \code{\link[base]{as.matrix}}, \code{\link[base]{data.matrix}}
+\code{\link[base]{array}}
 }
 
 \examples{
