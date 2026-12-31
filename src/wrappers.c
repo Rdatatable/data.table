@@ -199,7 +199,7 @@ static SEXP copyUserAttrib_cb(SEXP tag, SEXP val, void *ctx) {
   SEXP to = (SEXP)ctx;
   if (isInternalAttr(tag) || !isNull(getAttrib(to, tag)))
     return NULL;
-  SEXP dup = PROTECT(MAYBE_REFERENCED(val) ? duplicate(val) : val);
+  SEXP dup = PROTECT(duplicate(val));
   setAttrib(to, tag, dup);
   UNPROTECT(1);
   return NULL;
@@ -207,8 +207,6 @@ static SEXP copyUserAttrib_cb(SEXP tag, SEXP val, void *ctx) {
 
 // copy user-defined attributes from 'from' to 'to', skipping internal/structural ones
 SEXP copyUserAttrib(SEXP from, SEXP to, SEXP replaceArg) {
-  if (from == to || isNull(from) || isNull(to))
-    return R_NilValue;
   if (isLogical(replaceArg) && LENGTH(replaceArg) == 1 && LOGICAL(replaceArg)[0] == TRUE)
     R_mapAttrib(to, clearUserAttrib_cb, to);
   R_mapAttrib(from, copyUserAttrib_cb, to);

@@ -1104,7 +1104,8 @@ static SEXP gvarsd1(SEXP x, SEXP narmArg, bool isSD)
     error(_("%s is not meaningful for factors."), isSD ? "sd" : "var");
   const int n = (irowslen == -1) ? length(x) : irowslen;
   if (nrow != n) error(_("nrow [%d] != length(x) [%d] in %s"), nrow, n, "gvar");
-  SEXP ans = PROTECT(allocVector(REALSXP, ngrp));
+  int protecti=0;
+  SEXP ans = PROTECT(allocVector(REALSXP, ngrp)); protecti++;
   double *ansd = REAL(ans);
   const bool nosubset = irowslen==-1;
   const bool narm = LOGICAL(narmArg)[0];
@@ -1143,6 +1144,10 @@ static SEXP gvarsd1(SEXP x, SEXP narmArg, bool isSD)
     }}
     break;
   case REALSXP: {
+    if (INHERITS(x, char_integer64)) {
+      SEXP as = PROTECT(ScalarReal(1)); protecti++;
+      x = PROTECT(coerceAs(x, as, /*copyArg=*/ScalarLogical(TRUE))); protecti++;
+    }
     const double *xd = REAL_RO(x);
     #pragma omp parallel for schedule(dynamic) num_threads(nth)
     for (int i=0; i<ngrp; ++i) {
@@ -1178,7 +1183,7 @@ static SEXP gvarsd1(SEXP x, SEXP narmArg, bool isSD)
             type2char(TYPEOF(x)), isSD?"sd (gsd)":"var (gvar)", isSD?"stats::sd(.)":"stats::var(.)");
   }
   // no copyMostAttrib(x, ans) since class (e.g. Date) unlikely applicable to sd/var
-  UNPROTECT(1);
+  UNPROTECT(protecti);
   return ans;
 }
 

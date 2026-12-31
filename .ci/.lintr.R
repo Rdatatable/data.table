@@ -66,6 +66,7 @@ linters = c(dt_linters, all_linters(
   fixed_regex_linter = NULL,
   if_not_else_linter = NULL,
   implicit_assignment_linter = NULL,
+  implicit_coercion_linter = NULL,
   implicit_integer_linter = NULL,
   keyword_quote_linter = NULL,
   object_overwrite_linter = NULL,
