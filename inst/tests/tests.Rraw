@@ -22079,7 +22079,7 @@ if (test_bit64) {
 }
 
 # POSIXlt columns could sneak in through setDT, resulting in invalid data.tables, #8022
-d = Sys.time()
+d = as.POSIXct(as.POSIXlt(Sys.time())) # make sure attr(.,'tzone') is set the same way
 DF = data.frame(x = 1, d = d)
 DT = as.data.table(DF)
 DF$d = as.POSIXlt(d)
