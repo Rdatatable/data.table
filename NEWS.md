@@ -14,6 +14,8 @@
 
 4. `is.numeric()` now returns `FALSE` for `IDate` and `ITime`, since these classes don't support arbitrary numeric operations, [#7746](https://github.com/Rdatatable/data.table/issues/7746). Thanks @aitap for the report and fix.
 
+5. User-defined attributes on a `data.table` are now retained in `DT[, .(a, b)]`, `DT[i, .(a, b)]`, grouped `DT[i, j, by]`, joins, and `merge()` (matching `DT[i]` and `DT[, c("a", "b")]` since v1.12.0, #995), [#8008](https://github.com/Rdatatable/data.table/issues/8008). Internal attributes such as `sorted`, `index`, `.internal.selfref`, and `.data.table.locked` are not copied. This is documented in `?data.table` and may break tests that compare results with `all.equal()` / `identical()` without accounting for attributes (e.g. use `all.equal(..., check.attributes=FALSE)`). Thanks @aushev for reporting.
+
 ### NEW FEATURES
 
 1. `nafill()`, `setnafill()` extended to work on logical, factor and character vectors (part of [#3992](https://github.com/Rdatatable/data.table/issues/3992)). Includes support for `Date`, `IDate`, `POSIXct` and character vectors. Thanks @jangorecki for the request and @jangorecki, @MichaelChirico and @ben-schwen for the PRs.
@@ -108,7 +110,7 @@
 
 27. Grouped `sd()` and `var()` on `integer64` columns now return the correct value when optimized by GForce, [#8010](https://github.com/Rdatatable/data.table/issues/8010). Previously they read the `integer64` values as doubles, returning 0, or `NA` for groups containing negative values. Thanks to @Anshv784 for the report and fix.
 
-28. User-defined attributes on a `data.table` were dropped in `DT[, .(a, b)]`, `DT[i, .(a, b)]`, grouped `DT[i, j, by]`, joins, and `merge()`, even though they were retained by `DT[i]` and `DT[, c("a", "b")]` since v1.12.0 (#995), [#8008](https://github.com/Rdatatable/data.table/issues/8008). They are now retained in these operations as well (and documented in `?data.table`), without copying internal attributes such as `sorted`, `index`, `.internal.selfref`, or `.data.table.locked`. Thanks @aushev for reporting.
+28. Following the example of `as.data.table()`, `setDT()` now also converts `POSIXlt` columns to the `POSIXct` type (with a warning). Previously such columns silently resulted in broken `data.table`s, [#8022](https://github.com/Rdatatable/data.table/issues/8022). Thanks to @aitap for the report and the fix.
 
 ### Notes
 

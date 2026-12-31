@@ -3209,6 +3209,13 @@ setDT = function(x, keep.rownames=FALSE, key=NULL, check.names=FALSE) {
         break
       }
     }
+    # convert all POSIXlt columns, #8022
+    for (jj in seq_along(x)) {
+      if (inherits(x[[jj]], "POSIXlt")) {
+        x[[jj]] <- as.POSIXct(x[[jj]])
+        warningf("POSIXlt column type detected and converted to POSIXct. We do not recommend use of POSIXlt at all because it uses 40 bytes to store one date.")
+      }
+    }
 
     rn = if (!identical(keep.rownames, FALSE)) rownames(x) else NULL
     setattr(x, "row.names", .set_row_names(nrow(x)))
