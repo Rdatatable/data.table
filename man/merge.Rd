@@ -46,7 +46,7 @@ row order in \code{x} is retained (including retaining the position of missing e
 retaining the order those appear in \code{y}.}
 \item{suffixes}{A \code{character(2)} specifying the suffixes to be used for
 making non-\code{by} column names unique. The suffix behaviour works in a similar
-fashion as the \code{\link{merge.data.frame}} method does.}
+fashion as the \code{\link[base]{merge.data.frame}} method does.}
 \item{no.dups}{logical indicating that \code{suffixes} are also appended to
 non-\code{by.y} column names in \code{y} when they have the same column name
 as any \code{by.x}.}
@@ -56,7 +56,7 @@ as any \code{by.x}.}
 }
 
 \details{
-\code{\link{merge}} is a generic function in base R. It dispatches to either the
+\code{\link[base]{merge}} is a generic function in base R. It dispatches to either the
 \code{merge.data.frame} method or \code{merge.data.table} method depending on
 the class of its first argument. Note that, unlike \code{SQL} join, \code{NA} is
 matched against \code{NA} (and \code{NaN} against \code{NaN}) while merging.
@@ -74,7 +74,7 @@ set to \code{TRUE}.
 
 \seealso{
 \code{\link{data.table}}, \code{\link{setkey}}, \code{\link{[.data.table}},
-\code{\link{merge.data.frame}}
+\code{\link[base]{merge.data.frame}}
 }
 
 \examples{

@@ -4,7 +4,7 @@
 Convenience operator for checking if an example is not in a set of elements
 }
 \description{
-Check whether an object is absent from a table, i.e., the logical inverse of \code{\link[=base]{in}}. See examples on how missing values are being handled.
+Check whether an object is absent from a table, i.e., the logical inverse of \code{\link[base:\%in\%]{in}}. See examples on how missing values are being handled.
 }
 \usage{
 x \%notin\% table

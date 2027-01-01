@@ -83,7 +83,7 @@ If none exists, 0L is returned.
 
 }
 \seealso{ \code{\link{setNumericRounding}}, \code{\link{data.table}},
-\code{\link{duplicated}}, \code{\link{unique}}, \code{\link{all.equal}},
+\code{\link[base]{duplicated}}, \code{\link[base]{unique}}, \code{\link[base]{all.equal}},
 \code{\link{fsetdiff}}, \code{\link{funion}}, \code{\link{fintersect}},
 \code{\link{fsetequal}}
 }

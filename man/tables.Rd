@@ -27,7 +27,7 @@ Setting \code{silent=TRUE} prints nothing; the metadata is returned as a \code{d
 \value{
     A \code{data.table} containing the information printed.
 }
-\seealso{ \code{\link{data.table}}, \code{\link{setkey}}, \code{\link{ls}}, \code{\link{objects}}, \code{\link{object.size}} }
+\seealso{ \code{\link{data.table}}, \code{\link{setkey}}, \code{\link[base]{ls}}, \code{\link[base]{objects}}, \code{\link[utils]{object.size}} }
 \examples{
 DT = data.table(A=1:10, B=letters[1:10])
 DT2 = data.table(A=1:10000, ColB=10000:1)

@@ -32,7 +32,7 @@ chgroup(x)
 \value{
     As \code{match} and \code{\%in\%}. \code{chorder} and \code{chgroup} return an integer index vector.
 }
-\seealso{ \code{\link[base]{match}}, \code{\link{\%in\%}}
+\seealso{ \code{\link[base]{match}}, \code{\link[base]{\%in\%}}
 }
 \note{ The name \code{charmatch} was taken by \code{\link[base]{charmatch}}, hence \code{chmatch}.
 }

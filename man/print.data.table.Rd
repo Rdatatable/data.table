@@ -14,7 +14,7 @@
 
   \code{format_col} and \code{format_list_item} generics provide flexibility for end-users to define custom printing methods for generic classes.
 
-  Note also the option \code{datatable.prettyprint.char}; character columns entries exceeding this limit will be truncated, with \code{...} indicating the truncation. Note that the truncation is done with \code{\link{strtrim}}; be cognizant of potential limitations when dealing with non-printable characters like newlines or tabs. }
+  Note also the option \code{datatable.prettyprint.char}; character columns entries exceeding this limit will be truncated, with \code{...} indicating the truncation. Note that the truncation is done with \code{\link[base]{strtrim}}; be cognizant of potential limitations when dealing with non-printable characters like newlines or tabs. }
 \usage{
   \method{print}{data.table}(x,
     topn=getOption("datatable.print.topn"),             # default: 5
@@ -65,7 +65,7 @@
 
   \code{format_col} is applied at a column level; for example, \code{format_col.POSIXct} is used to tag the time zones of \code{POSIXct} columns. \code{format_list_item} is applied to the elements (rows) of \code{list} columns; see Examples. The default \code{format_col} method uses \code{\link[utils]{getS3method}} to test if a \code{format} method exists for the column, and if so uses it. Otherwise, the default \code{format_list_item} method uses the S3 format method (if one exists) for each item of a \code{list} column.
 }
-\seealso{\code{\link{print.default}}}
+\seealso{\code{\link[base]{print.default}}}
 \examples{
   #output compression
   DT <- data.table(a = 1:1000)

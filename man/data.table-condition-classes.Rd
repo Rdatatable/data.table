@@ -40,5 +40,5 @@ tryCatch({
 })
 }
 \seealso{
-\code{\link{tryCatch}}, \code{\link{test}}, \url{https://adv-r.hadley.nz/conditions.html}
+\code{\link[base]{tryCatch}}, \code{\link{test}}, \url{https://adv-r.hadley.nz/conditions.html}
 }

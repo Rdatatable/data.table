@@ -28,7 +28,7 @@ For other types, or if any argument is supplied in addition to \code{x} (such as
 \code{keep} in \code{xts}) regardless of \code{x}'s type, then \code{xts::first}/
 \code{xts::last} is called if \code{xts} has been loaded, otherwise \code{utils::head}/\code{utils::tail}.
 }
-\seealso{ \code{\link{NROW}}, \code{\link{head}}, \code{\link{tail}} }
+\seealso{ \code{\link[base]{NROW}}, \code{\link[utils]{head}}, \code{\link[utils]{tail}} }
 \examples{
 first(1:5) # [1] 1
 x = data.table(x=1:5, y=6:10)
