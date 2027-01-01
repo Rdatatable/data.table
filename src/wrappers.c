@@ -180,3 +180,35 @@ SEXP warn_matrix_column_r(SEXP i) {
   warn_matrix_column(INTEGER(i)[0]);
   return R_NilValue;
 }
+
+static bool isInternalAttr(SEXP tag) {
+  return tag == R_NamesSymbol || tag == R_RowNamesSymbol || tag == R_ClassSymbol ||
+         tag == R_DimSymbol || tag == R_DimNamesSymbol ||
+         tag == sym_sorted || tag == sym_index ||
+         tag == SelfRefSymbol || tag == sym_datatable_locked;
+}
+
+static SEXP clearUserAttrib_cb(SEXP tag, SEXP val, void *ctx) {
+  (void)val;
+  if (!isInternalAttr(tag))
+    setAttrib((SEXP)ctx, tag, R_NilValue);
+  return NULL;
+}
+
+static SEXP copyUserAttrib_cb(SEXP tag, SEXP val, void *ctx) {
+  SEXP to = (SEXP)ctx;
+  if (isInternalAttr(tag) || !isNull(getAttrib(to, tag)))
+    return NULL;
+  SEXP dup = PROTECT(duplicate(val));
+  setAttrib(to, tag, dup);
+  UNPROTECT(1);
+  return NULL;
+}
+
+// copy user-defined attributes from 'from' to 'to', skipping internal/structural ones
+SEXP copyUserAttrib(SEXP from, SEXP to, SEXP replaceArg) {
+  if (isLogical(replaceArg) && LENGTH(replaceArg) == 1 && LOGICAL(replaceArg)[0] == TRUE)
+    R_mapAttrib(to, clearUserAttrib_cb, to);
+  R_mapAttrib(from, copyUserAttrib_cb, to);
+  return R_NilValue;
+}

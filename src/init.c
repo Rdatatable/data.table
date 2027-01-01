@@ -51,6 +51,7 @@ size_t r_type_order[100];
 
 static const R_CallMethodDef callMethods[] = {
     {"Csetattrib",                    (DL_FUNC)&setattrib, -1},
+    {"CcopyUserAttrib",               (DL_FUNC)&copyUserAttrib, 3},
     {"Cbmerge",                       (DL_FUNC)&bmerge, -1},
     {"Cassign",                       (DL_FUNC)&assign, -1},
     {"Cdogroups",                     (DL_FUNC)&dogroups, -1},

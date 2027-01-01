@@ -225,6 +225,8 @@ The way to read this out loud is: "Take \code{DT}, subset rows by \code{i}, \emp
 
 A \code{data.table} query may be invoked on a \code{data.frame} using functional form \code{DT(...)}, see examples. The class of the input is retained.
 
+User-defined attributes of \code{x} are retained when \code{[.data.table} returns a \code{data.table}, including row subsets, column selections, \code{j} list expressions, grouping via \code{by}/\code{keyby}, and joins (excluding internal and structural attributes such as \code{names}, \code{row.names}, \code{class}, \code{sorted}, \code{index}, \code{.internal.selfref}, and \code{.data.table.locked}, which are managed by \code{data.table}). If a subclass defines attributes that may become invalid after subsetting or aggregation, it should implement its own \code{[} method to manage them.
+
 A \code{data.table} is a \code{list} of vectors, just like a \code{data.frame}. However :
 \enumerate{
 \item it never has or uses rownames. Rownames based indexing can be done by setting a \emph{key} of one or more columns or done \emph{ad-hoc} using the \code{on} argument (now preferred).

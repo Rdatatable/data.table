@@ -399,6 +399,7 @@ SEXP copyCols(SEXP x, SEXP cols);
 // all arguments must be SEXP since they are called from R level
 // where there are no arguments, it must be (void) not () to be a strict prototype
 SEXP setattrib(SEXP, SEXP, SEXP);
+SEXP copyUserAttrib(SEXP, SEXP, SEXP);
 SEXP assign(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP copy(SEXP, SEXP);
 SEXP setdt_nrows(SEXP);

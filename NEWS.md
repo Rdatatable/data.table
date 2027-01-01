@@ -14,6 +14,8 @@
 
 4. `is.numeric()` now returns `FALSE` for `IDate` and `ITime`, since these classes don't support arbitrary numeric operations, [#7746](https://github.com/Rdatatable/data.table/issues/7746). Thanks @aitap for the report and fix.
 
+5. User-defined attributes on a `data.table` are now retained in `DT[, .(a, b)]`, `DT[i, .(a, b)]`, grouped `DT[i, j, by]`, joins, and `merge()` (matching `DT[i]` and `DT[, c("a", "b")]` since v1.12.0, #995), [#8008](https://github.com/Rdatatable/data.table/issues/8008). Internal attributes such as `sorted`, `index`, `.internal.selfref`, and `.data.table.locked` are not copied. This is documented in `?data.table` and may break tests that compare results with `all.equal()` / `identical()` without accounting for attributes (e.g. use `all.equal(..., check.attributes=FALSE)`). Thanks @aushev for reporting.
+
 ### NEW FEATURES
 
 1. `nafill()`, `setnafill()` extended to work on logical, factor and character vectors (part of [#3992](https://github.com/Rdatatable/data.table/issues/3992)). Includes support for `Date`, `IDate`, `POSIXct` and character vectors. Thanks @jangorecki for the request and @jangorecki, @MichaelChirico and @ben-schwen for the PRs.
