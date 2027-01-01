@@ -164,6 +164,10 @@ static const R_CallMethodDef callMethods[] = {
     {"CresizeVector",                 (DL_FUNC)&resizeVector, -1},
     {"Cfrolladapt",                   (DL_FUNC)&frolladapt, -1},
     {"Cis_direct_child",              (DL_FUNC)&is_direct_child, -1},
+    {"Cshm_map",                      (DL_FUNC)&shm_map, -1},
+    {"Cshm_set",                      (DL_FUNC)&shm_set, -1},
+    {"Cshm_drop_name",                (DL_FUNC)&shm_drop_name, -1},
+    {"Cvapply2",                      (DL_FUNC)&vapply2, -1},
     {NULL,                            NULL, 0}};
 
 static const R_ExternalMethodDef externalMethods[] = {
@@ -206,6 +210,7 @@ void attribute_visible R_init_data_table(DllInfo *info)
 
   R_registerRoutines(info, NULL, callMethods, NULL, externalMethods);
   R_useDynamicSymbols(info, FALSE);
+  shmvec_init(info);
   setSizes();
   const char *msg = _("... failed. Please forward this message to maintainer('data.table').");
   if ((int)NA_INTEGER != (int)INT_MIN)

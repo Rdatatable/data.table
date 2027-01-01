@@ -93,6 +93,12 @@
       See \code{\link{alloc.col}}.}
     \item{\code{datatable.reuse.sorting}}{A logical, default \code{TRUE}. If \code{TRUE}, \code{data.table}
       can reuse the sorted order of a table in joins, improving performance.}
+    \item{\code{datatable.frollapply.backend}}{A character string, default \code{NULL}. Parallel backend used
+      by \code{\link{frollapply}}: \code{"fork"}, \code{"mirai"} or \code{"none"}. When not set, \code{"fork"} is used,
+      except on windows and in positron where it is \code{"none"} (single threaded). \code{"mirai"} requires
+      \code{mirai} and \code{mori} packages and is never selected automatically.}
+    \item{\code{datatable.frollapply.shmvec}}{A logical, default \code{NULL} which is treated as \code{TRUE}. If \code{FALSE},
+      \code{\link{frollapply}} does not use a shared memory vector for results when \code{FUN.VALUE} is provided.}
   }
 }
 

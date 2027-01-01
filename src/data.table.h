@@ -298,6 +298,7 @@ SEXP memcpyVectoradaptive(SEXP dest, SEXP src, SEXP offset, SEXP size);
 SEXP memcpyDTadaptive(SEXP dest, SEXP src, SEXP offset, SEXP size);
 SEXP copyAsGrowable(SEXP x);
 SEXP resizeVector(SEXP x, SEXP size);
+SEXP vapply2(SEXP X, SEXP OUT, SEXP I, SEXP rho);
 
 // nafill.c
 void nafillDouble(double *x, uint_fast64_t nx, unsigned int type, double fill, bool nan_is_na, ans_t *ans, bool verbose, uint_fast64_t limit);
@@ -393,6 +394,12 @@ R_xlen_t hash_lookup(const hashtab *, SEXP key, R_xlen_t ifnotfound);
 // mergelist.c
 SEXP cbindlist(SEXP x, SEXP copyArg);
 SEXP copyCols(SEXP x, SEXP cols);
+
+// shmvec.c
+void shmvec_init(DllInfo *dll);
+SEXP shm_map(SEXP name, SEXP n, SEXP create);
+SEXP shm_set(SEXP x, SEXP i, SEXP v);
+SEXP shm_drop_name(SEXP x, SEXP priv);
 
 // functions called from R level .Call/.External and registered in init.c
 // these now live here to pass -Wstrict-prototypes, #5477

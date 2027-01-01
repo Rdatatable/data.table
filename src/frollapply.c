@@ -98,3 +98,35 @@ SEXP resizeVector(SEXP x, SEXP size) {
   R_resizeVector(x, newlen);
   return x;
 }
+
+// vapply writing directly into pre-allocated memory by index, this usually run once per worker
+SEXP vapply2(
+  SEXP X, // X is integer index
+  SEXP OUT, // pre-allocated double OUT
+  SEXP I, // for align left|center: I = off + sgn*ii_th
+  SEXP rho // carry FUN and ...
+) {
+  const int *x = INTEGER_RO(X), *ii = INTEGER_RO(I);
+  const R_xlen_t n = XLENGTH(X);
+  double *out = REAL(OUT);
+  SEXP idx = PROTECT(allocVector(INTSXP, 1)); // iteration index passed to FUN, allocated once and overwritten in every iteration
+  int *pidx = INTEGER(idx);
+  SEXP call = PROTECT(lang3(install("FUN"), idx, R_DotsSymbol)); // evaluated in frame of R's vapply2
+  for (R_xlen_t k = 0; k < n; k++) {
+    pidx[0] = x[k]; // inject current index
+    SEXP val = PROTECT(eval(call, rho)); // reading val can allocate when FUN returns ALTREP
+    const SEXPTYPE t = TYPEOF(val);
+    const bool len1 = xlength(val) == 1; // val does not need to be vector, so xlength, not XLENGTH
+    if (t == REALSXP && len1) {
+      out[ii[k] - 1] = REAL_RO(val)[0];
+    } else if ((t == INTSXP || t == LGLSXP) && len1) { // promote as vapply does, both are int underneath
+      const int v = ((const int *) DATAPTR_RO(val))[0];
+      out[ii[k] - 1] = v == NA_INTEGER ? NA_REAL : (double) v;
+    } else {
+      error(_("FUN must return a length 1 double, got type '%s' of length %lld"), type2char(t), (long long) xlength(val));
+    }
+    UNPROTECT(1); // val
+  }
+  UNPROTECT(2); // idx, call
+  return R_NilValue;
+}
