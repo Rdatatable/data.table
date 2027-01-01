@@ -40,6 +40,7 @@ linters = c(dt_linters, all_linters(
   absolute_path_linter = NULL, # too many false positives
   # TODO(lintr#2442): Use this once x[ , j, by] is supported.
   commas_linter = NULL,
+  comment_linter = NULL,
   commented_code_linter = NULL,
   # TODO(linter->3.2.0): Activate this.
   consecutive_assertion_linter = NULL,
