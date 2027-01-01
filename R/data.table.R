@@ -521,85 +521,36 @@ replace_dot_alias = function(e) {
   list(GForce=GForce, jsub=jsub, jvnames=jvnames)
 }
 
-"[.data.table" = function(x, i, j, by, keyby, with=TRUE, nomatch=NA, mult="all", roll=FALSE, rollends=if (roll=="nearest") c(TRUE,TRUE) else if (roll>=0.0) c(FALSE,TRUE) else c(TRUE,FALSE), which=FALSE, .SDcols, verbose=getOption("datatable.verbose"), allow.cartesian=getOption("datatable.allow.cartesian"), drop=NULL, on=NULL, env=NULL, showProgress=getOption("datatable.showProgress", interactive()))
-{
-  # ..selfcount <<- ..selfcount+1  # in dev, we check no self calls, each of which doubles overhead, or could
-  # test explicitly if the caller is [.data.table (even stronger test. TO DO.)
-  # the drop=NULL is to sink drop argument when dispatching to [.data.frame; using '...' stops test 147
-  if (!cedta()) {
-    # Fix for #500 (to do)
-    if (substitute(j) %iscall% c(":=", "let")) {
-        # Throw a specific error message
-        stopf("[ was called on a data.table in an environment that is not data.table-aware (i.e. cedta()), but '%s' was used, implying the owner of this call really intended for data.table methods to be called. See vignette('datatable-importing') for details on properly importing data.table.", as.character(substitute(j)[[1L]]))
-    }
-    Nargs = nargs() - (!missing(drop))
-    ans = if (Nargs<3L) { `[.data.frame`(x,i) }  # drop ignored anyway by DF[i]
-        else if (missing(drop)) `[.data.frame`(x,i,j)
-        else `[.data.frame`(x,i,j,drop)
-    # added is.data.table(ans) check to fix bug #81
-    if (!missing(i) && is.data.table(ans)) setkey(ans, NULL)  # drops index too; tested by plyr::arrange test in other.Rraw
-    return(ans)
+
+# [ called from a scope that is not data.table-aware (!cedta()) behaves like [.data.frame.
+#   i, j and drop are passed on as promises, so their missingness reaches [.data.frame unchanged.
+#   nargs is nargs() of the [.data.table call.
+.cedta_fallback = function(x, i, j, drop, jsub, nargs) {
+  # Fix for #500 (to do)
+  if (jsub %iscall% c(":=", "let")) {
+      # Throw a specific error message
+      stopf("[ was called on a data.table in an environment that is not data.table-aware (i.e. cedta()), but '%s' was used, implying the owner of this call really intended for data.table methods to be called. See vignette('datatable-importing') for details on properly importing data.table.", as.character(jsub[[1L]]))
   }
-  if (!missing(verbose)) {
-    if (!is.integer(verbose) && !is.logical(verbose)) stopf("verbose must be logical or integer")
-    if (length(verbose)!=1L || anyNA(verbose)) stopf("verbose must be length 1 non-NA")
-    # set the global verbose option because that is fetched from C code without having to pass it through
-    oldverbose = options(datatable.verbose=verbose)
-    on.exit(options(oldverbose))
-  }
-  .global$print=""
-  missingby = missing(by) && missing(keyby)  # for tests 359 & 590 where passing by=NULL results in data.table not vector
-  if (missingby || missing(j)) {
-    if (!missingby) warningf("Ignoring by/keyby because 'j' is not supplied")
-    by = bysub = NULL
-    keyby = FALSE
-  } else {
-    if (missing(by)) {
-      by = bysub = if (is.null(env)) substitute(keyby)
-                                else eval(substitute(substitute2(.keyby, env), list(.keyby = substitute(keyby))))
-      keyby = TRUE
-    } else {
-      by = bysub = if (is.null(env)) substitute(by)
-                               else  eval(substitute(substitute2(.by, env), list(.by = substitute(by))))
-      if (missing(keyby))
-        keyby = FALSE
-      else if (!isTRUEorFALSE(keyby))
-        stopf("When by and keyby are both provided, keyby must be TRUE or FALSE")
-    }
-    if (missing(by)) { missingby=TRUE; by=bysub=NULL }  # possible when env is used, PR#4304
-    else if (verbose && !is.null(env)) catf("Argument '%s' after substitute: %s\n", "by", deparse1(bysub, collapse="\n"))
-  }
-  bynull = !missingby && is.null(by) #3530
-  byjoin = !is.null(by) && is.symbol(bysub) && bysub==".EACHI"
-  naturaljoin = FALSE
-  names_x = names(x)
-  if (missing(i) && !missing(on)) {
-    on_tmp = eval.parent(.massagei(substitute(on)))
-    if (!is.list(on_tmp) || !length(names(on_tmp))) {
-      warningf("When on= is provided but not i=, on= must be a named list or data.table|frame, and a natural join (i.e. join on common names) is invoked. Ignoring on= which is '%s'.", class1(on_tmp))
-      on = NULL
-    } else {
-      i = on_tmp
-      naturaljoin = TRUE
-    }
-  }
-  if (missing(i) && missing(j)) {
-    tt_isub = substitute(i)
-    tt_jsub = substitute(j)
-    if (!is.null(names(sys.call())) &&  # not relying on nargs() as it considers DT[,] to have 3 arguments, #3163
-        tryCatch(!is.symbol(tt_isub), error=function(e)TRUE) &&   # a symbol that inherits missingness from caller isn't missing for our purpose; test 1974
-        tryCatch(!is.symbol(tt_jsub), error=function(e)TRUE)) {
-      warningf("i and j are both missing so ignoring the other arguments. This warning will be upgraded to error in future.")
-    }
-    return(x)
-  }
+  missing_drop = missing(drop)
+  Nargs = nargs - (!missing_drop)
+  ans = if (Nargs<3L) { `[.data.frame`(x,i) }  # drop ignored anyway by DF[i]
+      else if (missing_drop) `[.data.frame`(x,i,j)
+      else `[.data.frame`(x,i,j,drop)
+  # added is.data.table(ans) check to fix bug #81
+  if (!missing(i) && is.data.table(ans)) setkey(ans, NULL)  # drops index too; tested by plyr::arrange test in other.Rraw
+  ans
+}
+class(.cedta_fallback) = "dt_query_helper"
+
+# validate and normalise the arguments of [.data.table that don't depend on i, j or by. Returns
+#   list(roll=, rollends=, nomatch=, nomatch0=).
+.check_args = function(mult, roll, rollends, nomatch, which, with, showProgress, missing_j) {
   if (!mult %chin% c("first", "last", "all", "error")) stopf("mult argument can only be 'first', 'last', 'all' or 'error'")
-  missingroll = missing(roll)
   if (length(roll)!=1L || is.na(roll)) stopf("roll must be a single TRUE, FALSE, positive/negative integer/double including +Inf and -Inf or 'nearest'")
-  if (is.character(roll)) {
-    if (roll!="nearest") stopf("roll is '%s' (type character). Only valid character value is 'nearest'.", roll)
-  } else {
+  if (!is.character(roll)) {
     roll = if (isTRUE(roll)) +Inf else as.double(roll)
+  } else if (roll != "nearest") {
+    stopf("roll is '%s' (type character). Only valid character value is 'nearest'.", roll)
   }
   force(rollends)
   if (!is.logical(rollends)) stopf("rollends must be a logical vector")
@@ -607,7 +558,6 @@ replace_dot_alias = function(e) {
   if (length(rollends)==1L) rollends=rep.int(rollends,2L)
   # TO DO (document/faq/example). Removed for now ... if ((roll || rolltolast) && missing(mult)) mult="last" # for when there is exact match to mult. This does not control cases where the roll is mult, that is always the last one.
   .unsafe.opt() #3585
-  missingnomatch = missing(nomatch)
   nomatch0 = identical(nomatch,0.0) || identical(nomatch,0L) || identical(nomatch, FALSE)  # for warning with row-numbers in i; #4353
   if (nomatch0) nomatch=NULL  # retain nomatch=0|FALSE backwards compatibility, #857 #5214
   if (!is.null(nomatch)) {
@@ -615,1093 +565,20 @@ replace_dot_alias = function(e) {
     nomatch=NA  # convert NA_character_ to NA-logical, PR#5216
   }
   if (!is.logical(which) || length(which)>1L) stopf("which= must be a logical vector length 1. Either FALSE, TRUE or NA.")
-  if ((isTRUE(which)||is.na(which)) && !missing(j)) stopf("which==%s (meaning return row numbers) but j is also supplied. Either you need row numbers or the result of j, but only one type of result can be returned.", which)
+  if ((isTRUE(which)||is.na(which)) && !missing_j) stopf("which==%s (meaning return row numbers) but j is also supplied. Either you need row numbers or the result of j, but only one type of result can be returned.", which)
   if (is.null(nomatch) && is.na(which)) stopf("which=NA with nomatch=0|NULL would always return an empty vector. Please change or remove either which or nomatch.")
-  if (!with && missing(j)) stopf("j must be provided when with=FALSE")
-  if (!missing(by) && !(isTRUEorFALSE(showProgress) || (is.numeric(showProgress) && length(showProgress)==1L && showProgress >= 0))) stopf("showProgress must be TRUE, FALSE, or a single non-negative number") # nocov
-  irows = NULL  # Meaning all rows. We avoid creating 1:nrow(x) for efficiency.
-  notjoin = FALSE
-  rightcols = leftcols = integer()
-  optimizedSubset = FALSE ## flag: tells whether a normal query was optimized into a join.
-  ..syms = NULL
-  av = NULL
-  jsub = NULL
-  if (!missing(j)) {
-    if (is.null(env)) jsub = substitute(j) else {
-      jsub = eval(substitute(
-        substitute2(.j, env),
-        list(.j = substitute(j))
-      ))
-      if (missing(jsub)) {j = substitute(); jsub=NULL} else if (verbose && !is.null(env)) catf("Argument '%s' after substitute: %s\n", "j", deparse1(jsub, collapse="\n"))
-    }
-  }
-  if (!missing(j)) {
-    jsub = replace_dot_alias(jsub)
-    root = root_name(jsub)
-    # exclude '..1' etc. for #5460
-    av = grepv("^[.][.](?:[.]|[0-9]+)$", all.vars(jsub), invert=TRUE)
-    all..names = FALSE
-    if ((.is_withFALSE_range(jsub, x, root, av)) ||
-        (root %chin% c("-","!") && jsub[[2L]] %iscall% '(' && jsub[[2L]][[2L]] %iscall% ':') || ## x[, !(V8:V10)]
-        ( (!length(av) || (all..names <- all(startsWith(av, "..")))) &&                         ## x[, "V1"]; x[, ..v]
-          root %chin% c("","c","paste","paste0","-","!") &&                                     ## x[, c("V1","V2")]; x[, paste("V",1:2,sep="")]; x[, paste0("V",1:2)]
-          missingby )) {   # test 763. TODO: likely that !missingby iff with==TRUE (so, with can be removed)
-      # When no variable names (i.e. symbols) occur in j, scope doesn't matter because there are no symbols to find.
-      # If variable names do occur, but they are all prefixed with .., then that means look up in calling scope.
-      # Automatically set with=FALSE in this case so that DT[,1], DT[,2:3], DT[,"someCol"] and DT[,c("colB","colD")]
-      # work as expected.  As before, a vector will never be returned, but a single column data.table
-      # for type consistency with >1 cases. To return a single vector use DT[["someCol"]] or DT[[3]].
-      # The root==":" is to allow DT[,colC:colH] even though that contains two variable names.
-      # root == "-" or "!" is for tests 1504.11 and 1504.13 (a : with a ! or - modifier root)
-      # We don't want to evaluate j at all in making this decision because i) evaluating could itself
-      # increment some variable and not intended to be evaluated a 2nd time later on and ii) we don't
-      # want decisions like this to depend on the data or vector lengths since that can introduce
-      # inconsistency reminiscent of drop=TRUE in [.data.frame that we seek to avoid.
-      with=FALSE
-      if (all..names) {
-        for (..name in av) {
-          name = substr(..name, 3L, nchar(..name))
-          if (!nzchar(name)) stopf("The symbol .. is invalid. The .. prefix must be followed by at least one character.")
-          parent_has_..name = exists(..name, where=parent.frame())
-          if (!exists(name, where=parent.frame())) {
-            suggested = if (parent_has_..name)
-              gettextf(" Variable '..%s' does exist in calling scope though, so please just removed the .. prefix from that variable name in calling scope.", name)
-            # We have recommended 'manual' .. prefix in the past, so try to be helpful
-            else
-              ""
-            stopf("Variable '%s' is not found in calling scope. Looking in calling scope because you used the .. prefix.%s", name, suggested)
-          } else if (parent_has_..name) {
-            warningf("Both '%1$s' and '..%1$s' exist in calling scope. Please remove the '..%1$s' variable in calling scope for clarity.", name)
-          }
-        }
-        ..syms = av
-      }
-    } else if (is.name(jsub)) {
-      if (startsWith(as.character(jsub), "..")) internal_error("DT[, ..var] should be dealt with by the branch above now.") # nocov
-      if (!with && !exists(as.character(jsub), where=parent.frame()))
-        stopf("Variable '%s' is not found in calling scope. Looking in calling scope because you set with=FALSE. Also, please use .. symbol prefix and remove with=FALSE.", as.character(jsub))
-    }
-    if (root=="{") {
-      if (length(jsub) == 2L) {
-        jsub = jsub[[2L]]  # to allow {} wrapping of := e.g. [,{`:=`(...)},] [#376]
-        root = root_name(jsub)
-      } else if (length(jsub) > 2L && jsub[[2L]] %iscall% ":=") {
-        #2142 -- j can be {} and have length 1
-        stopf("Invalid use of `:=` inside `{}`. `:=` must be the only expression inside `{}` when used in `j`. Instead of: DT[{tmp1 <- ...; tmp2 <- ...; someCol := tmp1 * tmp2}], Use: DT[, someCol := {tmp1 <- ...; tmp2 <- ...; tmp1 * tmp2}]")
-      }
-    }
-    if (root=="eval" && !any(all.vars(jsub[[2L]]) %chin% names_x)) {
-      # TODO: this && !any depends on data. Can we remove it?
-      # Grab the dynamic expression from calling scope now to give the optimizer a chance to optimize it
-      # Only when top level is eval call.  Not nested like x:=eval(...) or `:=`(x=eval(...), y=eval(...))
-      jsub = eval(jsub[[2L]], parent.frame(), parent.frame())  # this evals the symbol to return the dynamic expression
-      if (is.expression(jsub)) jsub = jsub[[1L]]    # if expression, convert it to call
-      # Note that the dynamic expression could now be := (new in v1.9.7)
-      jsub = replace_dot_alias(jsub)
-      root = root_name(jsub)
-    }
-    if (root == ":=" || root == "let") { # let(...) as alias for :=(...) (#3795)
-      if (root == "let")
-        jsub[[1L]] = as.symbol(":=")
-      allow.cartesian=TRUE   # (see #800)
-      if (!missing(i) && keyby)
-        stopf(":= with keyby is only possible when i is not supplied since you can't setkey on a subset of rows. Either change keyby to by or remove i")
-      if (!missingnomatch) {
-        warningf("nomatch isn't relevant together with :=, ignoring nomatch")
-        nomatch=NULL
-      }
-    }
-  }
+  if (!with && missing_j) stopf("j must be provided when with=FALSE")
+  if (!(isTRUEorFALSE(showProgress) || (is.numeric(showProgress) && length(showProgress)==1L && showProgress >= 0))) stopf("showProgress must be TRUE, FALSE, or a single non-negative number") # nocov
+  list(roll=roll, rollends=rollends, nomatch=nomatch, nomatch0=nomatch0)
+}
+class(.check_args) = "dt_query_helper"
 
-  # setdiff removes duplicate entries, which'll create issues with duplicated names. Use %chin% instead.
-  dupdiff = function(x, y) x[!x %chin% y]
-  isub = NULL
-  if (!missing(i)) {
-    if (is.null(env)) isub = substitute(i) else {
-      isub = eval(substitute(
-        substitute2(.i, env),
-        list(.i = substitute(i))
-      ))
-      if (missing(isub)) {i = substitute(); isub=NULL} else if (verbose && !is.null(env)) catf("Argument '%s' after substitute: %s\n", "i", deparse1(isub, collapse="\n"))
-    }
-  }
-  if (!missing(i)) {
-    xo = NULL
-    if (identical(isub, NA)) {
-      # only possibility *isub* can be NA (logical) is the symbol NA itself; i.e. DT[NA]
-      # replace NA in this case with NA_integer_ as that's almost surely what user intended to
-      # return a single row with NA in all columns. (DT[0] returns an empty table, with correct types.)
-      # Any expression (including length 1 vectors) that evaluates to a single NA logical will
-      # however be left as NA logical since that's important for consistency to return empty in that
-      # case; e.g. DT[Col==3] where DT is 1 row and Col contains NA.
-      # Replacing the NA symbol makes DT[NA] and DT[c(1,NA)] consistent and provides
-      # an easy way to achieve a single row of NA as users expect rather than requiring them
-      # to know and change to DT[NA_integer_].
-      isub=NA_integer_
-    }
-    isnull_inames = FALSE
-    # Fixes 4994: a case where quoted expression with a "!", ex: expr = quote(!dt1); dt[eval(expr)] requires
-    # the "eval" to be checked before `as.name("!")`. Therefore interchanged.
-    restore.N = remove.N = FALSE
-    old.N = get0(".N", envir=parent.frame(), inherits=FALSE)
-    if (!is.null(old.N)) {
-      locked.N = bindingIsLocked(".N", parent.frame())
-      if (locked.N) eval(call("unlockBinding", ".N", parent.frame()))  # eval call to pass R CMD check NOTE until we find cleaner way
-      assign(".N", nrow(x), envir=parent.frame(), inherits=FALSE)
-      restore.N = TRUE
-      # the comment below is invalid hereafter (due to fix for #1145)
-      # binding locked when .SD[.N] but that's ok as that's the .N we want anyway
+# the environment j is evaluated in -> Symbols ..x in j are looked up in the calling scope and bound to ..x here, so that they also work inside .SD[] and by group.
+.new_SDenv = function(syms, names_x, callenv) {
+  SDenv = new.env(parent=callenv)
 
-      # TO DO: change isub at C level s/.N/nrow(x); changing a symbol to a constant should be ok
-    } else {
-       assign(".N", nrow(x), envir=parent.frame(), inherits=FALSE)
-       remove.N = TRUE
-    }
-    if (isub %iscall% "eval") {  # TO DO: or ..()
-      isub = eval(.massagei(isub[[2L]]), parent.frame(), parent.frame())
-      if (is.expression(isub)) isub=isub[[1L]]
-    }
-    if (isub %iscall% "!") {
-      notjoin = TRUE
-      if (!missingnomatch) stopf("not-join '!' prefix is present on i but nomatch is provided. Please remove nomatch.");
-      nomatch = NULL
-      isub = isub[[2L]]
-      # #932 related so that !(v1 == 1) becomes v1 == 1 instead of (v1 == 1) after removing "!"
-      if (isub %iscall% "(" && !is.name(isub[[2L]]))
-        isub = isub[[2L]]
-    }
-
-    if (is.null(isub)) return( null.data.table() )
-
-    if (length(o <- .prepareFastSubset(isub = isub, x = x,
-                                              enclos =  parent.frame(),
-                                              notjoin = notjoin, verbose = verbose))){
-      ## redirect to the is.data.table(x) == TRUE branch.
-      ## Additional flag to adapt things after bmerge:
-      optimizedSubset = TRUE
-      notjoin = o$notjoin
-      i = o$i
-      on = o$on
-      ## the following two are ignored if i is not a data.table.
-      ## Since we are converting i to data.table, it is important to set them properly.
-      nomatch = NULL
-      mult = "all"
-    }
-    else if (!is.name(isub)) {
-      ienv = new.env(parent=parent.frame())
-      if (getOption("datatable.optimize") >= 1L) assign("order", forder, ienv)
-      i = tryCatch(eval(.massagei(isub), x, ienv),
-        dt_invalid_let_error = function(e) stopf("Operator := detected in i, the first argument inside DT[...], but is only valid in the second argument, j. Most often, this happens when forgetting the first comma (e.g. DT[newvar := 5] instead of DT[ , new_var := 5]). Please double-check the syntax. Run traceback(), and debugger() to get a line number."),
-        error = function(e) .checkTypos(e, names_x)
-      )
-    } else {
-      # isub is a single symbol name such as B in DT[B]
-      i = try(eval(isub, parent.frame(), parent.frame()), silent=TRUE)
-      if (inherits(i,"try-error") || is.function(i)) {
-        # must be "not found" since isub is a mere symbol
-        col = try(eval(isub, x), silent=TRUE)  # is it a column name?
-        msg = if (inherits(col, "try-error")) gettextf(
-          "'%s' is not found in calling scope and it is not a column name either",
-          as.character(isub)
-        ) else gettextf(
-          "'%s' is not found in calling scope, but it is a column of type %s. If you wish to select rows where that column contains TRUE, or perhaps that column contains row numbers of itself to select, try DT[(col)], DT[DT$col], or DT[col==TRUE] is particularly clear and is optimized",
-          as.character(isub), typeof(col)
-        )
-        stopf("%s. When the first argument inside DT[...] is a single symbol (e.g. DT[var]), data.table looks for var in calling scope.", msg)
-      }
-    }
-    if (restore.N) {
-      assign(".N", old.N, envir=parent.frame())
-      if (locked.N) lockBinding(".N", parent.frame())
-    }
-    if (remove.N) rm(list=".N", envir=parent.frame())
-    if (is.matrix(i)) {
-      if (is.numeric(i) && ncol(i)==1L) { # #826 - subset DT on single integer vector stored as matrix
-        i = as.integer(i)
-      } else {
-        stopf("i is invalid type (matrix). Perhaps in future a 2 column matrix could return a list of elements of DT (in the spirit of A[B] in FAQ 2.14). Please report to data.table issue tracker if you'd like this, or add your comments to FR #657.")
-      }
-    }
-    if (is.logical(i)) {
-      if (notjoin) {
-        notjoin = FALSE
-        i = !i
-      }
-    }
-    if (is.null(i)) return( null.data.table() )
-    if (is.character(i) || is.factor(i)) {
-      isnull_inames = TRUE
-      i = data.table(V1=i)   # for user convenience; e.g. DT["foo"] without needing DT[.("foo")]
-    } else if (identical(class(i),"list") && length(i)==1L && is.data.frame(i[[1L]])) { i = as.data.table(i[[1L]]) }
-    else if (identical(class(i),"data.frame")) { i = as.data.table(i) }   # TO DO: avoid these as.data.table() and use a flag instead
-    else if (identical(class(i),"list")) {
-      isnull_inames = is.null(names(i))
-      i = as.data.table(i)
-    }
-
-    if (is.data.frame(i)) {
-      if (missing(on)) {
-        if (haskey(x)) check_duplicate_key(x)
-        else stopf("When i is a data.table (or character vector), the columns to join by must be specified using the 'on=' argument (see ?data.table); by keying x (i.e., x is sorted and marked as such, see ?setkey); or by using 'on = .NATURAL' to indicate using the shared column names between x and i (i.e., a natural join). Keyed joins might have further speed benefits on very large data due to x being sorted in RAM.")
-
-        if (haskey(i)) check_duplicate_key(i)
-      } else if (identical(substitute(on), as.name(".NATURAL"))) {
-        naturaljoin = TRUE
-      }
-      if (naturaljoin) { # natural join #629
-        common_names = intersect(names_x, names(i))
-        len_common_names = length(common_names)
-        if (!len_common_names) stopf("Attempting to do natural join but no common columns in provided tables")
-        if (verbose) {
-          which_cols_msg = if (len_common_names == length(x)) {
-            catf("Joining but 'x' has no key, natural join using all 'x' columns\n")
-          } else {
-            catf("Joining but 'x' has no key, natural join using: %s\n", brackify(common_names))
-          }
-        }
-        on = common_names
-      }
-      if (!missing(on)) {
-        # on = .() is now possible, #1257
-        on_ops = .parse_on(substitute(on), isnull_inames)
-        on = on_ops[[1L]]
-        ops = on_ops[[2L]]
-        if (any(ops > 1L)) { ## fix for #4489;  ops = c("==", "<=", "<", ">=", ">", "!=")
-          allow.cartesian = TRUE
-        }
-        # TODO: collect all '==' ops first to speeden up Cnestedid
-        rightcols = colnamesInt(x, names(on), check_dups=FALSE)
-        leftcols  = colnamesInt(i, unname(on), check_dups=FALSE)
-      } else {
-        ## missing on
-        rightcols = chmatch(key(x), names_x)   # NAs here (i.e. invalid data.table) checked in bmerge()
-        leftcols = if (haskey(i))
-          chmatch(head(key(i), length(rightcols)), names(i))
-        else
-          seq_len(min(length(i),length(rightcols)))
-        rightcols = head(rightcols,length(leftcols))
-        ops = rep(1L, length(leftcols))
-      }
-      # Implementation for not-join along with by=.EACHI, #604
-      if (notjoin && (byjoin || mult != "all")) { # mult != "all" needed for #1571
-        notjoin = FALSE
-        if (verbose) {last.started.at=proc.time();catf("not-join called with 'by=.EACHI'; Replacing !i with i=setdiff_(x,i) ...");flush.console()}
-        orignames = copy(names(i))
-        i = setdiff_(x, i, rightcols, leftcols) # part of #547
-        if (verbose) {catf("done in %s\n",timetaken(last.started.at)); flush.console()}
-        setnames(i, orignames[leftcols])
-        setattr(i, 'sorted', names(i)) # since 'x' has key set, this'll always be sorted
-      }
-      i = .shallow(i, retain.key = TRUE)
-      ans = bmerge(i, x, leftcols, rightcols, roll, rollends, nomatch, mult, ops, verbose=verbose)
-      if (mult == "error") mult = "all" ## error should have been raised inside bmerge() call above already, if it wasn't continue as mult="all"
-      xo = ans$xo ## to make it available for further use.
-      # temp fix for issue spotted by Jan, test #1653.1. TODO: avoid this
-      # 'setorder', as there's another 'setorder' in generating 'irows' below...
-      if (length(ans$indices)) setorder(setDT(ans[1L:3L]), indices)
-      allLen1 = ans$allLen1
-      f__ = ans$starts
-      len__ = ans$lens
-      allGrp1 = all(ops==1L) # was previously 'ans$allGrp1'. Fixing #1991. TODO: Revisit about allGrp1 possibility for speedups in certain cases when I find some time.
-      indices__ = if (length(ans$indices)) ans$indices else seq_along(f__) # also for #1991 fix
-      # When no match, len__ is 0 for nomatch=NULL and 1 for nomatch=NA, so len__ isn't .N
-      # If using secondary key of x, f__ will refer to xo
-      if (is.na(which)) {
-        w = if (notjoin) f__!=0L else is.na(f__)
-        return( if (length(xo)) fsort(xo[w], internal=TRUE) else which(w) )
-      }
-      if (mult=="all") {
-        # is by=.EACHI along with non-equi join?
-        nqbyjoin = byjoin && length(ans$indices) && !allGrp1
-        if (!byjoin || nqbyjoin) {
-          # Really, `anyDuplicated` in base is AWESOME!
-          # allow.cartesian shouldn't error if a) not-join, b) 'i' has no duplicates
-          if (verbose) {last.started.at=proc.time();catf("Constructing irows for '!byjoin || nqbyjoin' ... ");flush.console()}
-          if (allLen1) {
-            irows = f__
-          } else {
-            join.many = isTRUE(getOption("datatable.join.many")) # #914, default TRUE for backward compatibility
-            anyDups = !notjoin &&
-              (
-                # #698. When notjoin=TRUE, ignore allow.cartesian. Rows in answer will never be > nrow(x).
-                (join.many && !allow.cartesian) ||
-                # special case of scalar i match to const duplicated x, not handled by anyDuplicate: data.table(x=c(1L,1L))[data.table(x=1L), on="x"]
-                (!join.many && (length(f__) != 1L || len__ != nrow(x)))
-              ) &&
-              anyDuplicated(f__, incomparables = c(0L, NA_integer_)) > 0L
-            limit = if (anyDups) { # #742. If 'i' has no duplicates, ignore
-              if (!join.many) stopf("Joining resulted in many-to-many join. Perform quality check on your data, use mult!='all', or set 'datatable.join.many' option to TRUE to allow rows explosion.")
-              if (allow.cartesian) internal_error("checking allow.cartesian and join.many, unexpected else branch reached") # nocov
-              as.double(nrow(x)+nrow(i)) # rows in i might not match to x so old max(nrow(x),nrow(i)) wasn't enough. But this limit now only applies when there are duplicates present so the reason now for nrow(x)+nrow(i) is just to nail it down and be bigger than max(nrow(x),nrow(i)).
-            }
-            irows = vecseq(f__, len__, limit)
-          }
-          if (verbose) {cat(timetaken(last.started.at),"\n"); flush.console()} # notranslate
-          # Fix for #1092 and #1074
-          # TODO: implement better version of "any"/"all"/"which" to avoid
-          # unnecessary construction of logical vectors
-          if (is.null(nomatch) && allLen1) irows = irows[irows != 0L]
-        } else {
-          if (length(xo) && missing(on))
-            internal_error("Cannot by=.EACHI when joining to an index, yet") # nocov
-          # since f__ refers to xo later in grouping, so xo needs to be passed through to dogroups too.
-          if (length(irows))
-            internal_error("irows has length in by=.EACHI") # nocov
-        }
-        if (nqbyjoin) {
-          irows = if (length(xo)) xo[irows] else irows
-          xo = setorder(setDT(list(indices=rep.int(indices__, len__), irows=irows)))[["irows"]]
-          ans = .Call(CnqRecreateIndices, xo, len__, indices__, max(indices__), nomatch) # issue#4388 fix
-          f__ = ans[[1L]]; len__ = ans[[2L]]
-          allLen1 = FALSE # TODO; should this always be FALSE?
-          irows = NULL # important to reset
-          if (any_na(as_list(xo))) xo = xo[!is.na(xo)]
-        }
-      } else {
-        if (!byjoin) { #1287 and #1271
-          irows = f__ # len__ is set to 1 as well, no need for 'pmin' logic
-          if (is.null(nomatch)) irows = irows[len__>0L]  # 0s are len 0, so this removes -1 irows
-        }
-        # TODO: when nomatch=NA, len__ need not be allocated / set at all for mult="first"/"last"?
-        # TODO: how about when nomatch=NULL, can we avoid allocating then as well?
-      }
-      if (length(xo) && length(irows)) {
-        irows = xo[irows]   # TO DO: fsort here?
-        if (mult=="all" && !allGrp1) { # following #1991 fix, !allGrp1 will always be TRUE. TODO: revisit.
-          if (verbose) {last.started.at=proc.time();catf("Reorder irows for 'mult==\"all\" && !allGrp1' ... ");flush.console()}
-          irows = setorder(setDT(list(indices=rep.int(indices__, len__), irows=irows)))[["irows"]]
-          if (verbose) {cat(timetaken(last.started.at),"\n"); flush.console()}
-        }
-      }
-      if (optimizedSubset){
-        ## special treatment for calls like DT[x == 3] that are transformed into DT[J(x=3), on = "x==x"]
-
-        if(!.Call(CisOrderedSubset, irows, nrow(x))){
-          ## restore original order. This is a very expensive operation.
-          ## benchmarks have shown that starting with 1e6 irows, a tweak can significantly reduce time
-          ## (see #2366)
-          if (verbose) {last.started.at=proc.time();catf("Reordering %d rows after bmerge done in ... ", length(irows));flush.console()}
-          if(length(irows) < 1e6L){
-            irows = fsort(irows, internal=TRUE) ## internally, fsort on integer falls back to forderv
-            } else {
-              irows = as.integer(fsort(as.numeric(irows))) ## nocov; parallelized for numeric, but overhead of type conversion
-            }
-          if (verbose) {cat(timetaken(last.started.at), "\n");flush.console()} # notranslate
-        }
-        ## make sure, all columns are taken from x and not from i.
-        ## This is done by simply telling data.table to continue as if there was a simple subset
-        leftcols  = integer(0L)
-        rightcols = integer(0L)
-        i = irows ## important to make i not a data.table because otherwise Gforce doesn't kick in
-      }
-    }
-    else {
-      if (!is.null(on)) {
-        stopf("logical error. i is not a data.table, but 'on' argument is provided.")
-      }
-      # TO DO: TODO: Incorporate which_ here on DT[!i] where i is logical. Should avoid i = !i (above) - inefficient.
-      # i is not a data.table
-      if (!is.logical(i) && !is.numeric(i)) stopf("i has evaluated to type %s. Expecting logical, integer or double.", typeof(i))
-      if (is.logical(i)) {
-        if (is.na(which)) { # #4411 i filter not optimized to join: DT[A > 1, which = NA]
-          ## we need this branch here, not below next to which=TRUE because irows=i=which(i) will filter out NAs: DT[A > 10, which = NA] will be incorrect
-          if (notjoin) internal_error("notjoin and which=NA (non-matches), huh") # nocov
-          return(which(is.na(i) | !i))
-        }
-        if (length(i)==1L  # to avoid unname copy when length(i)==nrow (normal case we don't want to slow down)
-          && isTRUE(unname(i))) { irows=i=NULL }  # unname() for #2152 - length 1 named logical vector.
-        # NULL is efficient signal to avoid creating 1:nrow(x) but still return all rows, fixes #1249
-
-        else if (length(i)<=1L) { irows=i=integer(0L) }
-        # FALSE, NA and empty. All should return empty data.table. The NA here will be result of expression,
-        # where for consistency of edge case #1252 all NA to be removed. If NA is a single NA symbol, it
-        # was auto converted to NA_integer_ higher up for ease of use and convenience. We definitely
-        # don't want base R behaviour where DF[NA,] returns an entire copy filled with NA everywhere.
-
-        else if (length(i)==nrow(x)) { irows=i=which(i) }
-        # The which() here auto removes NA for convenience so user doesn't need to remember "!is.na() & ..."
-        # Also this which() is for consistency of DT[colA>3,which=TRUE] and which(DT[,colA>3])
-        # Assigning to 'i' here as well to save memory, #926.
-
-        else stopf("i evaluates to a logical vector length %d but there are %d rows. Recycling of logical i is no longer allowed as it hides more bugs than is worth the rare convenience. Explicitly use rep(...,length=.N) if you really need to recycle.", length(i), nrow(x))
-      } else {
-        irows = as.integer(i)  # e.g. DT[c(1,3)] and DT[c(-1,-3)] ok but not DT[c(1,-3)] (caught as error)
-        if (nomatch0) warningf("Please use nomatch=NULL instead of nomatch=0; see news item 5 in v1.12.0 (Jan 2019)")
-                      # warning only for this case where nomatch was ignored before v1.14.2; #3109
-        irows = .Call(CconvertNegAndZeroIdx, irows, nrow(x),
-                      is.null(jsub) || root!=":=",   # allowOverMax (NA when selecting, error when assigning)
-                      !is.null(nomatch))             # allowNA=false when nomatch=NULL #3109, true when nomatch=NA #3666
-        # simplifies logic from here on: can assume positive subscripts (no zeros), for nomatch=NULL also no NAs
-        # maintains Arun's fix for #2697 (test 1042)
-        # efficient in C with more detailed helpful messages when user mixes positives and negatives
-        # falls through quickly (no R level allocs) if all items are within range [1,max] with no zeros or negatives
-        # minor TO DO: can we merge this with check_idx in fcast.c/subset ?
-      }
-    }
-    if (notjoin) {
-      if (byjoin || !is.integer(irows) || !is.null(nomatch)) internal_error("notjoin but byjoin or !integer or nomatch==NA") # nocov
-      irows = irows[irows!=0L]
-      if (verbose) {last.started.at=proc.time();catf("Inverting irows for notjoin done in ... ");flush.console()}
-      i = irows = if (length(irows)) seq_len(nrow(x))[-irows] else NULL  # NULL meaning all rows i.e. seq_len(nrow(x))
-      if (verbose) cat(timetaken(last.started.at), "\n") # notranslate
-      leftcols = integer()  # proceed as if row subset from now on, length(leftcols) is switched on later
-      rightcols = integer()
-      # Doing this once here, helps speed later when repeatedly subsetting each column. R's [irows] would do this for each
-      # column when irows contains negatives.
-    }
-    if (which) return(irows %||% seq_len(nrow(x)))
-  } else {  # missing(i)
-    i = NULL
-  }
-  names_i = names(i) # value is now stable
-  byval = NULL
-  xnrow = nrow(x)
-  xcols = xcolsAns = icols = icolsAns = integer()
-  xdotcols = FALSE
-  # track which columns appear in j through ansvars, and those
-  #   that belong in .SD through sdvars. Mostly these will be the same,
-  #   except in cases like DT[ , lapply(.SD, function(x) x/V1), .SDcols = !'V1'],
-  #   see e.g. #484, #495, #1744, #1965.
-  non_sdvars = character(0L)
-  if (missing(j)) {
-    # missingby was already checked above before dealing with i
-    if (!length(x)) return(null.data.table())
-    if (!length(leftcols)) {
-      # basic x[i] subset, #2951
-      if (is.null(irows)) return(shallow(x))   # e.g. DT[TRUE] (#3214); otherwise CsubsetDT would materialize a deep copy
-      else                return(.Call(CsubsetDT, x, irows, seq_along(x)) )
-    } else {
-      jisvars = names_i[-leftcols]
-      tt = jisvars %chin% names_x
-      if (length(tt)) jisvars[tt] = paste0("i.",jisvars[tt])
-      if (length(duprightcols <- rightcols[duplicated(rightcols)])) {
-        nx = c(names_x, names_x[duprightcols])
-        ansrightcols = chmatchdup(names_x[rightcols], nx) # indices into result namespace nx, #7641
-        nx = make.unique(nx)
-      } else {
-        nx = names_x
-        ansrightcols = rightcols
-      }
-      ansvars = make.unique(c(nx, jisvars))
-      icols = c(leftcols, seq_along(i)[-leftcols])
-      icolsAns = c(ansrightcols, seq.int(length(nx)+1L, length.out=ncol(i)-length(unique(leftcols))))
-      xcols = xcolsAns = seq_along(x)[-rightcols]
-    }
-    ansvals = chmatch(ansvars, nx)
-  } else {
-    if (is.data.frame(i)) {
-      idotprefix = paste0("i.", names_i)
-      xdotprefix = paste0("x.", names_x)
-    } else {
-      idotprefix = xdotprefix = character(0L)
-    }
-
-    # j was substituted before dealing with i so that := can set allow.cartesian=FALSE (#800) (used above in i logic)
-    if (is.null(jsub)) return(NULL)
-
-    if (!with) {
-      if (jsub %iscall% ":=") stopf("`:=` is only supported under with=TRUE, see ?`:=`.")
-      # missingby was already checked above before dealing with i
-      if (jsub %iscall% c("!", "-") && length(jsub)==2L) {  # length 2 to only match unary, #2109
-        notj = TRUE
-        jsub = jsub[[2L]]
-      } else notj = FALSE
-      # fix for #1216, make sure the parentheses are peeled from expr of the form (((1:4)))
-      while (jsub %iscall% "(") jsub = as.list(jsub)[[-1L]]
-      if (jsub %iscall% ":" && length(jsub)==3L) {
-        j = eval(jsub, setattr(as.list(seq_along(x)), 'names', names_x), parent.frame()) # else j will be evaluated for the first time on next line
-      } else {
-        names(..syms) = ..syms
-        j = eval(jsub, lapply(substr(..syms, 3L, nchar(..syms)), get, pos=parent.frame()), parent.frame())
-      }
-      if (is.logical(j)) j = which(j)
-      if (!length(j) && !notj) return( null.data.table() )
-      if (is.factor(j)) j = as.character(j)  # fix for FR: #358
-      if (is.character(j)) {
-        if (notj) {
-          if (anyNA(idx <- chmatch(j, names_x)))
-            warningf(ngettext(sum(is.na(idx)), "column not removed because not found: %s", "columns not removed because not found: %s"),
-                     brackify(j[is.na(idx)]), domain=NA)
-          # all duplicates of the name in names(x) must be removed; e.g. data.table(x=1, y=2, x=3)[, !"x"] should just output 'y'.
-          w = !names_x %chin% j
-          ansvars = names_x[w]
-          ansvals = which(w)
-        } else {
-          # if DT[, c("x","x")] and "x" is duplicated in names(DT), we still subset only the first. Because dups are unusual and
-          # it's more common to select the same column a few times. A syntax would be needed to distinguish these intents.
-          ansvars = j   # x. and i. prefixes may be in here, they'll result in NA and will be dealt with further below if length(leftcols)
-          ansvals = chmatch(ansvars, names_x)   # not chmatchdup()
-        }
-        if (!length(ansvals)) return(null.data.table())
-        if (!length(leftcols)) {
-          if (!anyNA(ansvals)) return(.Call(CsubsetDT, x, irows, ansvals))
-          else stopf(ngettext(sum(is.na(ansvals)), "column not found: %s", "columns not found: %s"),
-                     brackify(ansvars[is.na(ansvals)]), domain=NA)
-        }
-        # else the NA in ansvals are for join inherited scope (test 1973), and NA could be in irows from join and data in i should be returned (test 1977)
-        #   in both cases leave to the R-level subsetting of i and x together further below
-      } else if (is.numeric(j)) {
-        j = as.integer(j)
-        if (any(w <- (j>ncol(x)))) stopf("Item %d of j is %d which is outside the column number range [1,ncol=%d]", idx <- which.first(w), j[idx], ncol(x))
-        j = j[j!=0L]
-        if (any(j<0L)) {
-          if (any(j>0L)) stopf("j mixes positives and negatives")
-          j = seq_along(x)[j]  # all j are <0 here
-        }
-        # 3013 -- handle !FALSE in column subset in j via logical+with
-        if (notj) j = seq_along(x)[if (length(j)) -j else TRUE]
-        if (!length(j)) return(null.data.table())
-        return(.Call(CsubsetDT, x, irows, j))
-      } else {
-        stopf("When with=FALSE, j-argument should be of type logical/character/integer indicating the columns to select.") # fix for #1440.
-      }
-    } else {   # with=TRUE and byjoin could be TRUE
-      bynames = NULL
-      allbyvars = NULL
-      if (byjoin) {
-        bynames = names_x[rightcols]
-      } else if (!missingby) {
-        # deal with by before j because we need byvars when j contains .SD
-        # may evaluate to NULL | character() | "" | list(), likely a result of a user expression where no-grouping is one case being loop'd through
-        bysubl = as.list.default(bysub)
-        bysuborig = bysub
-        if (".I" %in% bysubl) {  #1732
-          if (!is.symbol(bysub) && (length(bysubl)!=2L || !is.symbol(bysubl[[2L]]) || !(bysubl[[1L]] %chin% c(".","c","list"))))
-            stopf("'by' contains .I but only the following are currently supported: by=.I, by=.(.I), by=c(.I), by=list(.I)")
-          bysub = irows %||% seq_len(nrow(x))
-          bysuborig = as.symbol("I")
-        }
-        if (is.name(bysub) && !(bysub %chin% names_x)) {  # TO DO: names(x),names(i),and i. and x. prefixes
-          bysub = eval(bysub, parent.frame(), parent.frame())
-          # fix for # 5106 - http://stackoverflow.com/questions/19983423/why-by-on-a-vector-not-from-a-data-table-column-is-very-slow
-          # case where by=y where y is not a column name, and not a call/symbol/expression, but an atomic vector outside of DT.
-          # note that if y is a list, this'll return an error (not sure if it should).
-          if (is.atomic(bysub)) bysubl = list(bysuborig) else bysubl = as.list.default(bysub)
-        }
-        if (length(bysubl) && identical(bysubl[[1L]],quote(eval))) {    # TO DO: or by=..()
-          bysub = eval(bysubl[[2L]], parent.frame(), parent.frame())
-          bysub = replace_dot_alias(bysub) # fix for #1298
-          if (is.expression(bysub)) bysub=bysub[[1L]]
-          bysubl = as.list.default(bysub)
-        } else if (bysub %iscall% c("c","key","names", "intersect", "setdiff")) {
-          # catch common cases, so we don't have to copy x[irows] for all columns
-          # *** TO DO ***: try() this eval first (as long as not list() or .()) and see if it evaluates to column names
-          # to avoid the explicit c,key,names which already misses paste("V",1:10) for example
-          #        tried before but since not wrapped in try() it failed on some tests
-          # or look for column names used in this by (since if none it wouldn't find column names anyway
-          # when evaled within full x[irows]).  Trouble is that colA%%2L is a call and should be within frame.
-          tt = eval(bysub, parent.frame(), parent.frame())
-          if (!is.character(tt)) stopf("by=c(...), key(...) or names(...) must evaluate to 'character'")
-          bysub=tt
-        } else if (is.call(bysub) && !(bysub %iscall% c("list", "as.list", "{", ".", ":"))) {
-          # potential use of function, ex: by=month(date). catch it and wrap with "(", because we need to set "bysameorder" to FALSE as we don't know if the function will return ordered results just because "date" is ordered. Fixes #2670.
-          bysub = as.call(c(as.name('('), list(bysub)))
-          bysubl = as.list.default(bysub)
-        } else if (bysub %iscall% ".") bysub[[1L]] = quote(list)
-
-        if (mode(bysub) == "character") {
-          if (any(grepl(",", bysub, fixed = TRUE))) {
-            if (length(bysub) > 1L) stopf("'by' is a character vector length %d but one or more items include a comma. Either pass a vector of column names (which can contain spaces, but no commas), or pass a vector length 1 containing comma separated column names. See ?data.table for other possibilities.", length(bysub))
-            bysub = cols_from_csv(bysub)
-          }
-          bysub = gsub("^`(.*)`$", "\\1", bysub) # see test 138
-          nzidx = nzchar(bysub)
-          # by='' means by=NULL, tests 592&596
-          if (!all(nzidx)) {
-            if (length(bysub) > 1L) stopf("At least one entry of by is empty")
-            bysub = NULL
-          } else {
-            bysub = as.call(c(list(quote(list)), lapply(bysub, as.name)))
-          }
-          bysubl = as.list.default(bysub)
-        }
-        if (any(c("eval","evalq","eval.parent","local","get","mget","dynGet") %chin% all.names(bysub)))
-          # when the 'by' expression includes get/mget/eval, all.vars cannot be trusted to infer all used columns, #4981
-          allbyvars = NULL
-        else
-          allbyvars = intersect(all.vars(bysub), names_x)
-
-        orderedirows = .Call(CisOrderedSubset, irows, nrow(x))  # TRUE when irows is NULL (i.e. no i clause). Similar but better than is.sorted(f__)
-        bysameorder = byindex = FALSE
-        if (!bysub %iscall% ":" && ##Fix #4285
-            all(vapply_1b(bysubl, is.name))) {
-          bysameorder = orderedirows && haskey(x) && length(allbyvars) && identical(allbyvars,head(key(x),length(allbyvars)))
-          # either bysameorder or byindex can be true but not both. TODO: better name for bysameorder might be bykeyx
-          if (!bysameorder && keyby && !length(irows) && isTRUE(getOption("datatable.use.index"))) {
-            # TODO: could be allowed if length(irows)>1 but then the index would need to be squashed for use by uniqlist, #3062
-            # find if allbyvars is leading subset of any of the indices; add a trailing "__" to fix #3498 where a longer column name starts with a shorter column name
-            tt = paste(c(allbyvars,""), collapse="__")
-            w = which.first(startsWith(paste0(indices(x), "__"), tt))
-            if (!is.na(w)) {
-              byindex = indices(x)[w]
-              if (!length(getindex(x, byindex))) {
-                if (verbose) catf("by index '%s' but that index has 0 length. Ignoring.\n", byindex)
-                byindex=FALSE
-              }
-            }
-          }
-        }
-
-        if (is.null(irows)) {
-          if (bysub %iscall% ':' && length(bysub)==3L && is.name(bysub[[2L]]) && is.name(bysub[[3L]])) {
-            byval = eval(bysub, setattr(as.list(seq_along(x)), 'names', names_x), parent.frame())
-            byval = as.list(x)[byval]
-          } else byval = eval(bysub, x, parent.frame())
-        } else {
-          # length 0 when i returns no rows
-          if (!is.integer(irows)) internal_error("irows isn't integer") # nocov
-          # Passing irows as i to x[] below has been troublesome in a rare edge case.
-          # irows may contain NA, 0, negatives and >nrow(x) here. That's all ok.
-          # But we may need i join column values to be retained (where those rows have no match), hence we tried eval(isub)
-          # in 1.8.3, but this failed test 876.
-          # TO DO: Add a test like X[i,sum(v),by=i.x2], or where by includes a join column (both where some i don't match).
-          # TO DO: Make xss directly, rather than recursive call.
-          if (is.null(nomatch)) irows = irows[irows!=0L]   # TO DO: can be removed now we have CisSortedSubset
-          if (length(allbyvars)) {    ###############  TO DO  TO DO  TO DO  ###############
-            if (verbose) catf("i clause present and columns used in by detected, only these subset: %s\n", brackify(allbyvars))
-            xss = `[.data.table`(x,irows,allbyvars,with=FALSE,nomatch=nomatch,mult=mult,roll=roll,rollends=rollends)
-          } else {
-            if (verbose) catf("i clause present but columns used in by not detected. Having to subset all columns before evaluating 'by': '%s'\n", deparse(by))
-            xss = `[.data.table`(x,irows,nomatch=nomatch,mult=mult,roll=roll,rollends=rollends)
-          }
-          if (bysub %iscall% ':' && length(bysub)==3L) {
-            byval = eval(bysub, setattr(as.list(seq_along(xss)), 'names', names(xss)), parent.frame())
-            byval = as.list(xss)[byval]
-          } else byval = eval(bysub, xss, parent.frame())
-          xnrow = nrow(xss)
-          # TO DO: pass xss (x subset) through into dogroups. Still need irows there (for :=), but more condense
-          # and contiguous to use xss to form .SD in dogroups than going via irows
-        }
-        if (!length(byval) && xnrow>0L) {
-          # see missingby up above for comments
-          # by could be NULL or character(0L) for example (e.g. passed in as argument in a loop of different bys)
-          bysameorder = FALSE  # 1st and only group is the entire table, so could be TRUE, but FALSE to avoid
-                     # a key of empty character()
-          byval = list()
-          bynames = allbyvars = NULL
-          # the rest now fall through
-        } else bynames = names(byval)
-        if (is.atomic(byval) || is.null(byval)) {
-          if (is.character(byval) && length(byval)<=ncol(x) && !(is.name(bysub) && bysub %chin% names_x) ) {
-            stopf("'by' appears to evaluate to column names but isn't c() or key(). Use by=list(...) if you can. Otherwise, by=eval%s should work. This is for efficiency so data.table can detect which columns are needed.", deparse(bysub))
-          } else {
-            # by may be a single unquoted column name but it must evaluate to list so this is a convenience to users. Could also be a single expression here such as DT[,sum(v),by=colA%%2]
-            byval = list(byval)
-            bysubl = c(as.name("list"),bysuborig)  # for guessing the column name below
-            if (is.name(bysuborig))
-              bynames = as.character(bysuborig)
-            else
-              bynames = names(byval)
-          }
-        }
-        if (!is.list(byval)) stopf("'by' or 'keyby' must evaluate to a vector or a list of vectors (where 'list' includes data.table and data.frame which are lists, too)")
-        if (length(byval)==1L && is.null(byval[[1L]])) bynull=TRUE #3530 when by=(function()NULL)()
-        if (!bynull) for (jj in seq_along(byval)) {
-          if (!(this_type <- typeof(byval[[jj]])) %chin% ORDERING_TYPES) {
-            stopf("Column or expression %d of 'by' or 'keyby' is type '%s' which is not currently supported. If you have a compelling use case, please add it to https://github.com/Rdatatable/data.table/issues/1597. As a workaround, consider converting the column to a supported type, e.g. by=sapply(list_col, toString), whilst taking care to maintain distinctness in the process.", jj, this_type)
-          }
-        }
-        tt = lengths(byval)
-        if (any(tt!=xnrow)) {
-          stopf(ngettext(length(tt),
-                         "The item in the 'by' or 'keyby' list is length %s. Each must be length %d; the same length as there are rows in x (after subsetting if i is provided).",
-                         "The items in the 'by' or 'keyby' list have lengths %s. Each must be length %d; the same length as there are rows in x (after subsetting if i is provided)."),
-                brackify(tt), xnrow, domain=NA)
-        }
-        if (is.null(bynames)) bynames = rep.int("",length(byval))
-        if (length(idx <- which(!nzchar(bynames))) && !bynull) {
-          # TODO: improve this and unify auto-naming of jsub and bysub
-          if (is.name(bysubl[[1L]]) && bysubl[[1L]] == '{') bysubl = bysubl[[length(bysubl)]] # fix for #3156
-          for (jj in idx) {
-            # Best guess. Use "month" in the case of by=month(date), use "a" in the case of by=a%%2
-            byvars = all.vars(bysubl[[jj+1L]], functions = TRUE)
-            if (length(byvars) == 1L) tt = byvars
-            else {
-              # take the first variable that is (1) not eval (#3758) and (2) starts with a character that can't start a variable name
-              tt = grepv("^eval$|^[^[:alpha:]. ]", byvars, invert=TRUE)
-              # byvars but exclude functions or `0`+`1` becomes `+`
-              tt = if (length(tt)) tt[1L] else all.vars(bysubl[[jj+1L]])[1L]
-            }
-            # fix for #497
-            if (length(byvars) > 1L && tt %chin% all.vars(jsub, FALSE)) {
-              bynames[jj] = deparse(bysubl[[jj+1L]])
-              if (verbose)
-                catf("by-expression '%s' is not named, and the auto-generated name '%s' clashed with variable(s) in j. Therefore assigning the entire by-expression as name.\n", bynames[jj], tt)
-            }
-            else bynames[jj] = tt
-            # if user doesn't like this inferred name, user has to use by=list() to name the column
-          }
-          # Fix for #1334
-          if (anyDuplicated(bynames)) {
-            bynames = make.unique(bynames)
-          }
-        }
-        setattr(byval, "names", bynames)  # byval is just a list not a data.table hence setattr not setnames
-      }
-
-      jvnames = NULL
-      drop_dot = function(x) {
-        if (length(x)!=1L) internal_error("drop_dot passed %d items", length(x))  # nocov
-        if (startsWith(x<-as.character(x), ".") && x %chin% c(".N", ".I", ".GRP", ".NGRP", ".BY"))
-          substr(x, 2L, nchar(x))
-        else
-          x
-      }
-      # handle auto-naming of last item of j (e.g. within {} or if/else, #2478)
-      #   e.g. DT[, .(a=sum(v), v, .N), by=] should create columns named a, v, N
-      do_j_names = function(q) {
-        if (!is.call(q) || !is.name(q[[1L]])) return(q)
-        if (q[[1L]] %chin% c('list', '.')) {
-          q[[1L]] = quote(list)
-          qlen = length(q)
-          if (qlen>1L) {
-            nm = names(q[-1L])   # check list(a=sum(v),v)
-            if (is.null(nm)) nm = rep.int("", qlen-1L)
-            # attempt to auto-name unnamed columns
-            for (jj in which(!nzchar(nm))) {
-              thisq = q[[jj + 1L]]
-              if (missing(thisq)) stopf("Item %d of the .() or list() passed to j is missing", jj) #3507
-              if (is.name(thisq)) nm[jj] = drop_dot(thisq)
-              # TO DO: if call to a[1] for example, then call it 'a' too
-            }
-            if (!is.null(jvnames)) {
-              if (length(nm) != length(jvnames))
-                warningf("j may not evaluate to the same number of columns for each group; if you're sure this warning is in error, please put the branching logic outside of [ for efficiency")
-              else if (any(idx <- nm != jvnames))
-                warningf('Different branches of j expression produced different auto-named columns: %s; using the most "last" names. If this was intentional (e.g., you know only one branch will ever be used in a given query because the branch is controlled by a function argument), please (1) pull this branch out of the call; (2) explicitly provide missing defaults for each branch in all cases; or (3) use the same name for each branch and re-name it in a follow-up call.',  brackify(sprintf('%s!=%s', nm[idx], jvnames[idx])))
-            }
-            # nolint next: undesirable_operator_linter. Workaround is clunkier, though a bigger refactor could be considered.
-            jvnames <<- nm # TODO: handle if() list(a, b) else list(b, a) better
-            setattr(q, "names", NULL)  # drops the names from the list so it's faster to eval the j for each group; reinstated at the end on the result.
-          }
-          return(q) # else empty list is needed for test 468: adding an empty list column
-        }
-        if (q[[1L]] == '{') {
-          if (!is.null(q[[qlen<-length(q)]])) q[[qlen]] = do_j_names(q[[qlen]])
-          return(q)
-        }
-        if (q[[1L]] == 'if') {
-          #explicit NULL would return NULL, assigning NULL would delete that from the expression
-          if (!is.null(q[[3L]])) q[[3L]] = do_j_names(q[[3L]])
-          if (length(q) == 4L && !is.null(q[[4L]])) q[[4L]] = do_j_names(q[[4L]])
-          return(q)
-        }
-        q
-      }
-      if (is.name(jsub)) {
-        # j is a single unquoted column name
-        if (jsub!=".SD") jvnames = drop_dot(jsub)
-        # jsub is list()ed after it's eval'd inside dogroups.
-      } else jsub = do_j_names(jsub) # else maybe a call to transform or something which returns a list.
-      av = all.vars(jsub,TRUE)  # TRUE fixes bug #1294 which didn't see b in j=fns[[b]](c)
-      use.I = ".I" %chin% av
-      if (any(c(".SD","eval","get","mget") %chin% av)) {
-        if (missing(.SDcols)) {
-          # here we need to use 'dupdiff' instead of 'setdiff'. Ex: setdiff(c("x", "x"), NULL) will give 'x'.
-          # slight memory efficiency boost if we only store sdvars if it differs from ansvars, but a bit tricky to examine all the uses here
-          ansvars = sdvars = dupdiff(names_x, union(bynames, allbyvars))   # TO DO: allbyvars here for vars used by 'by'. Document.
-          # just using .SD in j triggers all non-by columns in the subset even if some of
-          # those columns are not used. It would be tricky to detect whether the j expression
-          # really does use all of the .SD columns or not, hence .SDcols for grouping
-          # over a subset of columns
-
-          # all duplicate columns must be matched, because nothing is provided
-          ansvals = chmatchdup(ansvars, names_x)
-        } else {
-          # FR #355 - negative numeric and character indices for SDcols
-          colsub = substitute(.SDcols)
-          # peel from parentheses before negation so (-1L) works as well: as.data.table(as.list(1:3))[, .SD,.SDcols=(-1L)] #4231
-          while(colsub %iscall% "(") colsub = as.list(colsub)[[-1L]]
-          # fix for R-Forge #5190. colsub[[1L]] gave error when it's a symbol.
-          # NB: _unary_ '-', not _binary_ '-' (#5826). Test for '!' length-2 should be redundant but low-cost & keeps code concise.
-          if (colsub %iscall% c("!", "-") && length(colsub) == 2L) {
-            negate_sdcols = TRUE
-            colsub = colsub[[2L]]
-          } else negate_sdcols = FALSE
-          # fix for #1216, make sure the parentheses are peeled from expr of the form (((1:4)))
-          while(colsub %iscall% "(") colsub = as.list(colsub)[[-1L]]
-          if (colsub %iscall% ':' && length(colsub)==3L && !is.call(colsub[[2L]]) && !is.call(colsub[[3L]])) {
-            # .SDcols is of the format a:b, ensure none of : arguments is a call data.table(V1=-1L, V2=-2L, V3=-3L)[,.SD,.SDcols=-V2:-V1] #4231
-            .SDcols = eval(colsub, setattr(as.list(seq_along(x)), 'names', names_x), parent.frame())
-          } else {
-            if (colsub %iscall% 'patterns') {
-              patterns_list_or_vector = eval_with_cols(colsub, names_x)
-              .SDcols = if (is.list(patterns_list_or_vector)) {
-                # each pattern gives a new filter condition, intersect the end result
-                Reduce(intersect, patterns_list_or_vector)
-              } else {
-                patterns_list_or_vector
-              }
-            } else {
-              .SDcols = eval(colsub, parent.frame(), parent.frame())
-              # allow filtering via function in .SDcols, #3950
-              if (is.function(.SDcols)) {
-                .SDcols = lapply(x, .SDcols)
-                if (any(idx <- lengths(.SDcols) > 1L | vapply_1c(.SDcols, typeof) != 'logical' | vapply_1b(.SDcols, anyNA)))
-                  stopf("When .SDcols is a function, it is applied to each column; the output of this function must be a non-missing boolean scalar signalling inclusion/exclusion of the column. However, these conditions were not met for: %s", brackify(names(x)[idx]))
-                .SDcols = unlist(.SDcols, use.names = FALSE)
-              }
-            }
-          }
-          if (anyNA(.SDcols))
-            stopf(".SDcols missing at the following indices: %s", brackify(which(is.na(.SDcols))))
-          if (is.logical(.SDcols)) {
-            if (length(.SDcols)!=length(x)) stopf(".SDcols is a logical vector of length %d but there are %d columns", length(.SDcols), length(x))
-            ansvals = which_(.SDcols, !negate_sdcols)
-            ansvars = sdvars = names_x[ansvals]
-          } else if (is.numeric(.SDcols)) {
-            .SDcols = as.integer(.SDcols)
-            # if .SDcols is numeric, use 'dupdiff' instead of 'setdiff'
-            if (length(unique(sign(.SDcols))) > 1L) stopf(".SDcols is numeric but has both +ve and -ve indices")
-            if (any(idx <- abs(.SDcols)>ncol(x) | abs(.SDcols)<1L))
-              stopf(".SDcols is numeric but out of bounds [1, %d] at: %s", ncol(x), brackify(which(idx)))
-            ansvars = sdvars = if (negate_sdcols) dupdiff(names_x[-.SDcols], bynames) else names_x[.SDcols]
-            ansvals = if (negate_sdcols) setdiff(seq_along(names(x)), c(.SDcols, which(names(x) %chin% bynames))) else .SDcols
-          } else {
-            if (!is.character(.SDcols)) stopf(".SDcols should be column numbers or names")
-            if (!all(idx <- .SDcols %chin% names_x))
-              stopf("Some items of .SDcols are not column names: %s", brackify(.SDcols[!idx]))
-            ansvars = sdvars = if (negate_sdcols) setdiff(names_x, c(.SDcols, bynames)) else .SDcols
-            # dups = FALSE here. DT[, .SD, .SDcols=c("x", "x")] again doesn't really help with which 'x' to keep (and if '-' which x to remove)
-            ansvals = chmatch(ansvars, names_x)
-          }
-        }
-        # fix for long standing FR/bug, #495 and #484
-        allcols = c(names_x, xdotprefix, names_i, idotprefix)
-        non_sdvars = setdiff(intersect(av, allcols), c(bynames, ansvars))
-
-        # added 'mget' - fix for #994
-        if (any(c("get", "mget") %chin% av)){
-          if (verbose)
-            catf("'(m)get' found in j. ansvars being set to all columns. Use .SDcols or a single j=eval(macro) instead. Both will detect the columns used which is important for efficiency.\nOld ansvars: %s \n", brackify(ansvars))
-            # get('varname') is too difficult to detect which columns are used in general
-            # eval(macro) column names are detected via the  if jsub[[1]]==eval switch earlier above.
-
-          # Do not include z in .SD when dt[, z := {.SD; get("x")}, .SDcols = "y"] (#2326, #2338)
-          if (jsub %iscall% ":=" && is.symbol(jsub[[2L]])) {
-            jsub_lhs_symbol = as.character(jsub[[2L]])
-            if (jsub_lhs_symbol %chin% non_sdvars) {
-              sdvars = setdiff(sdvars, jsub_lhs_symbol)
-            }
-          }
-
-          if (missing(.SDcols)) {
-            ansvars = setdiff(allcols, bynames) # fix for bug #34
-          } else {
-            # fixes #4089 - if .SDcols was already evaluated, we do not want the order of the columns to change.
-            ansvars = union(ansvars, setdiff(setdiff(allcols, ansvars), bynames))
-          }
-          non_sdvars = setdiff(ansvars, sdvars)
-          ansvals = chmatch(ansvars, names_x)
-          if (verbose) catf("New ansvars: %s \n", brackify(ansvars))
-        } else if (length(non_sdvars)) {
-          # we've a situation like DT[, c(sum(V1), lapply(.SD, mean)), by=., .SDcols=...] or
-          # DT[, lapply(.SD, function(x) x *v1), by=, .SDcols=...] etc.,
-          ansvars = union(ansvars, non_sdvars)
-          ansvals = chmatch(ansvars, names_x)
-        }
-        # .SDcols might include grouping columns if users wants that, but normally we expect user not to include them in .SDcols
-      } else {
-        if (!missing(.SDcols)) warningf("This j doesn't use .SD but .SDcols has been supplied. Ignoring .SDcols. See ?data.table.")
-        allcols = c(names_x, xdotprefix, names_i, idotprefix)
-        ansvars = sdvars = setdiff(intersect(av, allcols), bynames)
-        if (verbose) catf("Detected that j uses these columns: %s\n",if (!length(ansvars)) "<none>" else brackify(ansvars))
-        # using a few named columns will be faster
-        # Consider:   DT[,max(diff(date)),by=list(month=month(date))]
-        # and:        DT[,lapply(.SD,sum),by=month(date)]
-        # We don't want date in .SD in the latter, but we do in the former; hence the union() above.
-        ansvals = chmatch(ansvars, names_x)
-      }
-      # if (!length(ansvars)) Leave ansvars empty. Important for test 607.
-
-      lhs = NULL
-      newnames = NULL
-      suppPrint = identity
-      if (length(av) && av[1L] == ":=") {
-        if (.Call(C_islocked, x)) stopf(".SD is locked. Using := in .SD's j is reserved for possible future use; a tortuously flexible way to modify by group. Use := in j directly to modify by group by reference.")
-        suppPrint = function(x) { .global$print=address(x); x }
-        # Suppress print when returns ok not on error, bug #2376. Thanks to: http://stackoverflow.com/a/13606880/403310
-        # All appropriate returns following this point are wrapped; i.e. return(suppPrint(x)).
-
-        if (is.null(names(jsub))) {
-          # regular LHS:=RHS usage, or `:=`(...) with no named arguments (an error)
-          # `:=`(LHS,RHS) is valid though, but more because can't see how to detect that, than desire
-          this_call = if (root == "let") "let" else "`:=`"
-          .check_nested_walrus(jsub, 2:length(jsub), this_call)
-          if (length(jsub) != 3L)
-            stopf("In %s(col1=val1, col2=val2, ...) form, all arguments must be named.", this_call)
-          lhs = jsub[[2L]]
-          jsub = jsub[[3L]]
-          if (is.name(lhs)) {
-            lhs = as.character(lhs)
-          } else {
-            #6033 revdep. Slowly deprecate in 1.17.0. Caller has given us `dt[, substitute(names(.SD))]` which means
-            # jsub is actually substitute(names(.SD)) instead of just names(.SD)
-            if (lhs %iscall% 'substitute')
-              lhs = eval(lhs, parent.frame(), parent.frame())
-
-            # lhs is e.g. (MyVar) or get("MyVar") or names(.SD) || setdiff(names(.SD), cols)
-            lhs = eval(lhs, list(.SD = setNames(logical(length(sdvars)), sdvars)), parent.frame())
-          }
-        } else {
-          # `:=`(c2=1L,c3=2L,...)
-          lhs = names(jsub)[-1L]
-          if (!all(named_idx <- nzchar(lhs))) {
-            # friendly error for common case: trailing terminal comma
-            n_lhs = length(lhs)
-            this_call = if (root == "let") "let" else "`:=`"
-            .check_nested_walrus(jsub, which(!named_idx)+1L, this_call)
-            if (!named_idx[n_lhs] && all(named_idx[-n_lhs])) {
-              stopf("In %s(col1=val1, col2=val2, ...) form, all arguments must be named, but the last argument has no name. Did you forget a trailing comma?", this_call)
-            } else {
-              stopf("In %s(col1=val1, col2=val2, ...) form, all arguments must be named, but these arguments lack names: %s.", this_call, brackify(which(!named_idx)))
-            }
-          }
-          names(jsub)=""
-          jsub[[1L]]=as.name("list")
-        }
-
-        # Check for .ROW := NULL pattern (delete rows by reference)
-        if (identical(lhs, ".ROW") || identical(lhs, quote(.ROW))) {
-          if (!is.null(jsub) && !identical(jsub, quote(NULL)))
-            stopf(".ROW can only be used with := NULL to delete rows")
-          if (is.null(irows))
-            stopf(".ROW := NULL requires i= condition to specify rows to delete")
-          if (!missingby)
-            stopf(".ROW := NULL does not support 'by' or 'keyby'. To delete rows using by grouping, first compute the row indices (e.g. rows = DT[, .I[cond], by=grp]$V1) and then delete them DT[rows, .ROW := NULL].")
-          .Call(CdeleteRows, x, irows)
-          return(suppPrint(x))
-        }
-        av = all.vars(jsub,TRUE)
-        if (!is.atomic(lhs)) stopf("LHS of := must be a symbol, or an atomic vector (column names or positions).")
-        if (is.character(lhs)) {
-          m = chmatch(lhs, names_x)
-        } else if (is.numeric(lhs)) {
-          m = as.integer(lhs)
-          if (any(m<1L | ncol(x)<m)) stopf("LHS of := appears to be column positions but are outside [1,ncol] range. New columns can only be added by name.")
-        } else
-          stopf("LHS of := isn't column names ('character') or positions ('integer' or 'numeric')")
-        ok<-selfrefok(x, verbose=FALSE)
-        if (!anyNA(m)) {
-          # updates by reference to existing columns, or deletions
-          cols = as.integer(m)
-          newnames=NULL
-          if (identical(irows, integer())) {
-            # Empty integer() means no rows e.g. logical i with only FALSE and NA
-            # got converted to empty integer() by the which() above
-            # Short circuit and do-nothing since columns already exist. If some don't
-            # exist then for consistency with cases where irows is non-empty, we need to create
-            # them of the right type and populate with NA.  Which will happen via the regular
-            # alternative branches below, to cover #759.
-            # We need this short circuit at all just for convenience. Otherwise users may need to
-            # fix errors in their RHS when called on empty edge cases, even when the result won't be
-            # used anyway (so it would be annoying to have to fix it.)
-            if (verbose) {
-              catf("No rows match i. No new columns to add so not evaluating RHS of :=\nAssigning to 0 row subset of %d rows\n", nrow(x))
-            }
-            .Call(Cassign, x, irows, NULL, NULL, NULL) # only purpose is to write 0 to .Last.updated
-            .global$print = address(x)
-            return(invisible(x))
-          }
-        } else {
-          # Adding new column(s). Allocation for columns and recalculation of target cols moved after the jval = eval(jsub)
-          # in case of error or by-reference modifications to the DT
-          newnames=setdiff(lhs, names_x)
-          m[is.na(m)] = ncol(x)+seq_along(newnames)
-          cols = as.integer(m)
-          # don't pass verbose to selfrefok here -- only activated when
-          #   ok=-1 which will trigger setalloccol with verbose in the next branch
-          #   if a change in the number of columns is suspected
-          if (ok==0L)   # ok==0 so no warning when loaded from disk (-1) [-1 considered TRUE by R]
-            if (is.data.table(x)) warningf("A shallow copy of this data.table was taken so that := can add or remove %d columns by reference. At an earlier point, this data.table was copied by R (or was created manually using structure() or similar). Avoid names<- and attr<- which in R currently (and oddly) may copy the whole data.table. Use set* syntax instead to avoid copying: ?set, ?setnames and ?setattr. It's also not unusual for data.table-agnostic packages to produce tables affected by this issue. If this message doesn't help, please report your use case to the data.table issue tracker so the root cause can be fixed or this message improved.", length(newnames))
-        }
-        # ok <- selfrefok above called without verbose -- only activated when
-        #   ok=-1 which will trigger setalloccol with verbose in the next
-        #   branch, which again calls _selfrefok and returns the message then
-        # !is.data.table for DF |> DT(,:=) tests 2212.16-19 (#5113) where a shallow copy is routine for data.frame
-        if (
-          (
-            !is.null(newnames) || # adding new columns
-            is.null(jsub) || (jsub %iscall% "list" && any(vapply_1b(jsub[-1], is.null))) # removing columns
-          ) && (
-            (ok<1L) || # unsafe to resize
-            (truelength(x) < ncol(x)+length(newnames)) # not enough space for new columns
-          )
-        ) {
-          DT = x  # in case getOption contains "ncol(DT)" as it used to.  TODO: warn and then remove
-          n = length(newnames) + eval(getOption("datatable.alloccol"))  # TODO: warn about expressions and then drop the eval()
-          # i.e. reallocate at the size as if the new columns were added followed by setalloccol().
-          name = substitute(x)
-          if (is.name(name) && ok && verbose) { # && NAMED(x)>0 (TO DO)    # ok here includes -1 (loaded from disk)
-            catf("Growing vector of column pointers from truelength %d to %d. A shallow copy has been taken, see ?setalloccol. Only a potential issue if two variables point to the same data (we can't yet detect that well) and if not you can safely ignore this. To avoid this message you could setalloccol() first, deep copy first using copy(), wrap with suppressWarnings() or increase the 'datatable.alloccol' option.\n", truelength(x), n)
-            # #1729 -- copying to the wrong environment here can cause some confusion
-            if (ok == -1L) catf("Note that the shallow copy will assign to the environment from which := was called. That means for example that if := was called within a function, the original table may be unaffected.\n")
-
-            # Verbosity should not issue warnings, so cat rather than warning.
-            # TO DO: Add option 'datatable.pedantic' to turn on warnings like this.
-
-            # TO DO ... comments moved up from C ...
-            # Note that the NAMED(dt)>1 doesn't work because .Call
-            # always sets to 2 (see R-ints), it seems. Work around
-            # may be possible but not yet working. When the NAMED test works, we can drop allocwarn argument too
-            # because that's just passed in as FALSE from [<- where we know `*tmp*` isn't really NAMED=2.
-            # Note also that this growing will happen for missing columns assigned NULL, too. But so rare, we
-            # don't mind.
-          }
-          setalloccol(x, n, verbose=verbose)   # always assigns to calling scope; i.e. this scope
-          if (is.name(name)) {
-            assign(as.character(name),x,parent.frame(),inherits=TRUE)
-          } else if (.is_simple_extraction(name)) {
-            .reassign_extracted_table(name, x)
-          } # TO DO: else if env$<- or list$<-
-        }
-      }
-    }
-
-    if (length(ansvars)) {
-      w = ansvals
-      if (length(rightcols) && missingby) {
-        w[ w %in% rightcols ] = NA
-      }
-      # patch for #1615. Allow 'x.' syntax. Only useful during join op when x's join col needs to be used.
-      # Note that I specifically have not implemented x[y, aa, on=c(aa="bb")] to refer to x's join column
-      # as well because x[i, col] == x[i][, col] will not be TRUE anymore..
-      if ( any(xdotprefixvals <- ansvars %chin% xdotprefix)) {
-        w[xdotprefixvals] = chmatch(ansvars[xdotprefixvals], xdotprefix)
-        xdotcols = TRUE
-      }
-      if (!any(wna <- is.na(w))) {
-        xcols = w
-        xcolsAns = seq_along(ansvars)
-        icols = icolsAns = integer()
-      } else {
-        if (!length(leftcols)) internal_error("column(s) not found: %s", brackify(ansvars[wna])) # nocov
-        xcols = w[!wna]
-        xcolsAns = which(!wna)
-        map = c(seq_along(i), leftcols)   # this map is to handle dups in leftcols, #3635
-        names(map) = c(names_i, names_x[rightcols])
-        w2 = map[ansvars[wna]]
-        if (any(w2na <- is.na(w2))) {
-          ivars = paste0("i.", names_i)   # ivars is only used in this branch
-          ivars[leftcols] = names_i[leftcols]
-          w2[w2na] = chmatch(ansvars[wna][w2na], ivars)
-          if (any(w2na <- is.na(w2))) {
-            ivars[leftcols] = paste0("i.",ivars[leftcols])
-            w2[w2na] = chmatch(ansvars[wna][w2na], ivars)
-            if (any(w2na <- is.na(w2))) internal_error("column(s) not found: %s", paste(ansvars[wna][w2na],sep=", ")) # nocov
-          }
-        }
-        icols = w2
-        icolsAns = which(wna)
-      }
-    }
-  }  # end of  if !missing(j)
-
-  SDenv = new.env(parent=parent.frame())
-
-  syms = all.vars(jsub)
-  syms = syms[startsWith(syms, "..")]
-  syms = grepv("^[.][.](?:[.]|[0-9]+)$", syms, invert=TRUE) # exclude ellipsis and '..n' ellipsis elements
+  syms = syms[startsWith(syms, "..")]  # the regex costs, so it only runs when j has ..x symbols
+  if (length(syms)) syms = grepv("^[.][.](?:[^0-9.]|[.].|[0-9].*[^0-9])", syms) # '..x' symbols, excluding '..', '...' and '..n' ellipsis elements
   for (sym in syms) {
     if (sym %chin% names_x) {
       # if "..x" exists as column name, use column, for backwards compatibility; e.g. package socialmixr in rev dep checks #2779
@@ -1710,197 +587,19 @@ replace_dot_alias = function(e) {
       # warningf(sym," in j is looking for ",getName," in calling scope, but a column '", sym, "' exists. Column names should not start with ..")
     }
     getName = substr(sym, 3L, nchar(sym))
-    getNameVal = get0(getName, parent.frame())
+    getNameVal = get0(getName, callenv)
     if (is.null(getNameVal)) {
-      if (exists(sym, parent.frame())) next  # user did 'manual' prefix; i.e. variable in calling scope has .. prefix
+      if (exists(sym, callenv)) next  # user did 'manual' prefix; i.e. variable in calling scope has .. prefix
       stopf("Variable '%s' is not found in calling scope. Looking in calling scope because this symbol was prefixed with .. in the j= parameter.", getName)
     }
     assign(sym, getNameVal, SDenv)
   }
-  # hash=TRUE (the default) does seem better as expected using e.g. test 645.  TO DO experiment with 'size' argument
-  if (missingby || bynull || (!byjoin && !length(byval))) {
-    # No grouping: 'by' = missing | NULL | character() | "" | list()
-    # Considered passing a one-group to dogroups but it doesn't do the recycling of i within group, that's done here
-    if (length(ansvars)) {
-      if (!(length(i) && length(icols))) {
-        # new in v1.12.0 to redirect to CsubsetDT in this case
-        if (!identical(xcolsAns, seq_along(xcolsAns)) || length(xcols)!=length(xcolsAns) || length(ansvars)!=length(xcolsAns)) {
-          internal_error("xcolAns does not pass checks: %d/%d/%d/%s", length(xcolsAns), length(ansvars), length(xcols), brackify(xcolsAns))   # nocov
-        }
-        # Retained from old R way below (test 1542.01 checks shallow at this point)
-        # ' Temp fix for #921 - skip COPY until after evaluating 'jval' (scroll down).
-        # ' Unless 'with=FALSE' - can not be expressions but just column names.
-        ans = if (with && is.null(irows)) shallow(x, xcols) else .Call(CsubsetDT, x, irows, xcols)
-        setattr(ans, "names", ansvars)
-      } else {
-        # length(i) && length(icols)
-        if (is.null(irows)) {
-          internal_error("irows is NULL when making join result at R level. Should no longer happen now we use CsubsetDT earlier.")  # nocov
-          # TODO: Make subsetDT do a shallow copy when irows is NULL (it currently copies). Then copy only when user uses := or set* on the result
-          # by using NAMED/REFCNT on columns, with warning if they copy. Since then, even foo = DT$b would cause the next set or := to copy that
-          # column (so the warning is needed). To tackle that, we could have our own DT.NAMED attribute, perhaps.
-          # Or keep the rule that [.data.table always returns new memory, and create view() or view= as well, maybe cleaner.
-        }
-        ans = vector("list", length(ansvars))
-        ii = rep.int(indices__, len__) # following #1991 fix
-        # TODO: if (allLen1 && allGrp1 && (!is.null(nomatch) || !any(f__==0L))) then ii will be 1:nrow(i)  [nomatch=NULL should drop rows in i that have no match]
-        #       But rather than that complex logic here at R level to catch that and do a shallow copy for efficiency, just do the check inside CsubsetDT
-        #       to see if it passed 1:nrow(x) and then CsubsetDT should do the shallow copy safely and centrally.
-        #       That R level branch was taken out in PR #3213
-        ans[icolsAns] = .Call(CsubsetDT, i, ii,    icols)
-        ans[xcolsAns] = .Call(CsubsetDT, x, irows, xcols)
-        setattr(ans, "names", ansvars)
-        # NB: could be NULL
-        setattr(ans, "sorted", .join_result_key(x, i, ans, if (!missing(on)) names(on), ansvars, leftcols, rightcols, names_i, irows, roll))
-        setattr(ans, "class", class(x))  # retain class that inherits from data.table, #64
-        setattr(ans, "row.names", .set_row_names(length(ans[[1L]])))
-        setalloccol(ans)
-      }
-      if (!with || missing(j)) return(ans)
-      if (!is.data.table(ans)) setattr(ans, "class", c("data.table","data.frame"))  # DF |> DT(,.SD[...]) .SD should be data.table, test 2212.013
-      SDenv$.SDall = ans
-      SDenv$.SD = if (length(non_sdvars)) shallow(SDenv$.SDall, sdvars) else SDenv$.SDall
-      SDenv$.N = nrow(ans)
+  SDenv
+}
+class(.new_SDenv) = "dt_query_helper"
 
-    } else {
-      SDenv$.SDall = SDenv$.SD = null.data.table()   # no columns used by j so .SD can be empty. Only needs to exist so that we can rely on it being there when locking it below for example. If .SD were used by j, of course then xvars would be the columns and we wouldn't be in this leaf.
-      SDenv$.N = if (is.null(irows)) nrow(x) else if(!length(irows) || identical(max(irows), 0L)) 0L else length(irows)
-      # Fix for #963.
-      # When irows is integer(0L), length(irows) = 0 will result in 0 (as expected).
-      # Binary search can return all 0 irows when none of the input matches. Instead of doing all(irows==0L) (previous method), which has to allocate a logical vector the size of irows, we can make use of 'max'. If max is 0, we return 0. The condition where only some irows > 0 won't occur.
-    }
-    # Temp fix for #921. Allocate `.I` only if j-expression uses it.
-    SDenv$.I = if (!missing(j) && use.I) seq_len(SDenv$.N) else 0L
-    SDenv$.GRP = 1L
-    SDenv$.NGRP = 1L
-    .Call(C_lock, SDenv$.SD) # used to stop := modifying .SD via j=f(.SD), bug#1727. The more common case of j=.SD[,subcol:=1] was already caught when jsub is inspected for :=.
-    .Call(C_lock, SDenv$.SDall)
-    lockBinding(".SD",SDenv)
-    lockBinding(".SDall",SDenv)
-    lockBinding(".N",SDenv)
-    lockBinding(".I",SDenv)
-    lockBinding(".GRP",SDenv)
-    lockBinding(".NGRP", SDenv)
-    for (ii in ansvars) assign(ii, .subset2(SDenv$.SDall, ii), SDenv)
-    # Since .SD is inside SDenv, alongside its columns as variables, R finds .SD symbol more quickly, if used.
-    # There isn't a copy of the columns here, the xvar symbols point to the SD columns (copy-on-write).
-
-    if (is.name(jsub) && is.null(lhs) && !exists(jsubChar<-as.character(jsub), SDenv, inherits=FALSE)) {
-      stopf("j (the 2nd argument inside [...]) is a single symbol but column name '%1$s' is not found. If you intended to select columns using a variable in calling scope, please try DT[, ..%1$s]. The .. prefix conveys one-level-up similar to a file system path.", jsubChar)
-    }
-
-    jval = eval(jsub, SDenv, parent.frame())
-    .Call(C_unlock, jval) # in case jval inherits .SD's lock, #1341 #2245. .Call directly (not via an R function like setattr or unlock) to avoid bumping jval's MAYBE_SHARED.
-
-    # copy 'jval' when required
-    # More speedup - only check + copy if irows is NULL
-    # Temp fix for #921 - check address and copy *after* evaluating 'jval'.  #75 also related.
-    if (is.null(irows)) {
-      if (!is.list(jval)) { # performance improvement when i-arg is S4, but not list, #1438, Thanks @DCEmilberg.
-        jcpy = address(jval) %in% vapply_1c(SDenv$.SD, address) # %chin% errors when RHS is list()
-        if (jcpy) jval = copy(jval)
-      } else if (address(jval) == address(SDenv$.SD)) {
-        jval = copy(jval)
-      } else {
-        sd_addresses = vapply_1c(SDenv, address)
-        jcpy = which(!vapply_1b(jval, is.null) & vapply_1c(jval, address) %chin% sd_addresses)
-        if (length(jcpy)) {
-          for (jidx in jcpy) jval[[jidx]] = copy(jval[[jidx]])
-        } else if (address(jval) %chin% sd_addresses) {
-          jval = copy(jval) # fix for #4877, includes fix for #1212
-        }
-      }
-    }
-
-    if (!is.null(lhs)) {
-      # Re-matches characters names in the lhs after jval to account for jsub's that modify the columns of the data.table (#6768)
-      # Replaces numerical lhs with respective names_x
-      if(is.character(lhs)){
-        m = chmatch(lhs, names_x)
-        if(!anyNA(m)) {
-          # updates by reference to existing columns
-          cols = as.integer(m)
-          newnames = NULL
-        } else {
-          # Adding new column(s).
-          newnames = setdiff(lhs, names_x)
-          m[is.na(m)] = ncol(x) + seq_along(newnames)
-          cols = as.integer(m)
-        }
-      } else if (is.numeric(lhs)) {
-        lhs = names_x[m]
-      }
-      # cater for deleting columns by assigning NULL
-      if ((is.null(jval) || (is.list(jval) && any(vapply_1b(jval, is.null)))) && selfrefok(x, verbose=FALSE) < 1L) {
-        name = substitute(x)
-        setalloccol(x, verbose=FALSE)
-        if (is.name(name)) {
-          assign(as.character(name), x, parent.frame(), inherits=TRUE)
-        }
-      }
-      # TODO?: use set() here now that it can add new columns. Then remove newnames and alloc logic above.
-      .Call(Cassign,x,irows,cols,newnames,jval)
-      return(suppPrint(x))
-    }
-    if ((is.call(jsub) && !jsub %iscall% "get" && is.list(jval) && !is.object(jval)) || !missingby) {
-      # is.call: selecting from a list column should return list
-      # is.object: for test 168 and 168.1 (S4 object result from ggplot2::qplot). Just plain list results should result in data.table
-
-      # Fix for #813 and #758. Ex: DT[c(FALSE, FALSE), list(integer(0L), y)]
-      # where DT = data.table(x=1:2, y=3:4) should return an empty data.table!!
-      if (!is.null(irows) && `||`(
-          identical(irows, integer(0L)) && !bynull,
-          length(irows) && !anyNA(irows) && all(irows==0L) ## anyNA() because all() returns NA (not FALSE) when irows is all-NA. TODO: any way to not check all 'irows' values?
-          ))
-        jval = lapply(jval, `[`, 0L)
-      if (is.atomic(jval)) {
-        setattr(jval,"names",NULL)  # discard names of named vectors otherwise each cell in the column would have a name
-        jval = list(jval)
-      }
-      if (!is.null(jvnames) && any(nzchar(jvnames))) {
-        if (length(jvnames) > length(jval)) jvnames = jvnames[seq_along(jval)]  #4274
-        setattr(jval, 'names', jvnames[seq_along(jval)])  # e.g. jvnames=="N" for DT[,.N,]
-      }
-      jval = as.data.table.list(jval, .named=NULL)
-    }
-
-    if (is.data.table(jval)) {
-      # should set the parent class only when jval is a plain data.table #4324
-      if (identical(class(jval), c('data.table', 'data.frame')))
-        setattr(jval, 'class', class(x)) # fix for #64
-      # can jval be sorted by the same key as x? improved for #4498
-      get_shared_keys = function(jsub, jvnames, sdvars, key) {
-        if (is.null(key)) return(NULL)
-        if (!((SD_only <- jsub == quote(.SD)) || jsub %iscall% "list")) return(NULL)
-        if (SD_only)
-          jvnames = jnames = sdvars
-        else
-          jnames = vapply_1c(jsub, function(x) if (is.name(x)) as.character(x) else NA_character_)[-1L]
-        key_idx = chmatch(key, jnames)
-        missing_keys = which(is.na(key_idx))
-        if (length(missing_keys) && missing_keys[1L] == 1L) return(NULL)
-        if (!length(missing_keys)) return(jvnames[key_idx])
-        jvnames[head(key_idx, missing_keys[1L] - 1L)]
-      }
-      shared_keys = get_shared_keys(jsub, jvnames, sdvars = sdvars, key(x))
-      if (is.null(irows) && !is.null(shared_keys)) {
-        if (!any(shared_keys %chin% duplicated_values(names(jval)))) setattr(jval, 'sorted', shared_keys)
-        # potentially inefficient backup -- check if jval is sorted by key(x)
-      } else if (haskey(x) && all(key(x) %chin% names(jval)) && is.sorted(jval, by=key(x))) {
-        if (!any(key(x) %chin% duplicated_values(names(jval)))) setattr(jval, 'sorted', key(x))
-      }
-      if (any(vapply_1b(jval, is.null))) internal_error("j has created a data.table result containing a NULL column") # nocov
-    }
-    return(jval)
-  }
-
-  ###########################################################################
-  # Grouping ...
-  ###########################################################################
-
-  o__ = integer()
-  if (".N" %chin% ansvars) stopf("The column '.%1$s' can't be grouped because it conflicts with the special .%1$s variable. Try setnames(DT,'.%1$s','%1$s') first.", "N")
-  if (".I" %chin% ansvars) stopf("The column '.%1$s' can't be grouped because it conflicts with the special .%1$s variable. Try setnames(DT,'.%1$s','%1$s') first.", "I")
+# the parts of SDenv specific to grouping; .N and .GRP are written to by reference at C level for each group
+.init_grouped_SDenv = function(SDenv, verbose) {
   SDenv$.iSD = NULL  # null.data.table()
   SDenv$.xSD = NULL  # null.data.table() - introducing for FR #2693 and Gabor's post on fixing for FAQ 2.8
 
@@ -1914,6 +613,7 @@ replace_dot_alias = function(e) {
   # #3694/#761 common gotcha -- doing t1-t0 by group, but -.POSIXt uses units='auto'
   #   independently by group & attr mismatch among groups is ignored. The latter
   #   is a more general issue but the former can be fixed by forcing units='secs'
+  # parent.frame() in here is the frame calling `-`, i.e. where j is evaluated for a group
   SDenv$`-.POSIXt` = function(e1, e2) {
     if (!inherits(e2, 'POSIXt')) {
       return(base::`-.POSIXt`(e1, e2))
@@ -1924,97 +624,1684 @@ replace_dot_alias = function(e) {
     }
     difftime(e1, e2, units='secs')
   }
+  invisible(SDenv)
+}
+class(.init_grouped_SDenv) = "dt_query_helper"
 
+# early return protocol
+.done = function(value, visible=TRUE) {
+  ans = list(value=value, visible=visible)
+  class(ans) = "dt_done"
+  ans
+}
+.is_done = function(x) !is.null(x) && inherits(x, "dt_done")  # helpers return NULL to continue
+.done_value = function(done) if (done$visible) done$value else invisible(done$value)
+
+# the i stage of [.data.table:
+#   * evaluate i
+#   * plan a join (i is a data.table)
+#   * subset rows
+#   * apply a not-join
+.resolve_i = function(q, isub, allow.cartesian) {
+  q$xo = NULL
+  q$isnull_inames = FALSE
+  if (.is_done(r <- .eval_isub(q, isub))) return(r)
+  if (.is_done(r <- .coerce_i(q))) return(r)
+  if (is.data.frame(q$i)) {
+    if (.is_done(r <- .plan_join(q, allow.cartesian))) return(r)
+  } else {
+    if (.is_done(r <- .plan_subset(q))) return(r)
+  }
+  if (q$notjoin) .invert_notjoin(q)
+  if (q$which) return(.done(q$irows %||% seq_len(nrow(q$x))))
+  invisible()
+}
+class(.resolve_i) = "dt_query_helper"
+
+# evaluate i (the substituted isub) into q$i
+#   DT[NA] means a row of NAs
+#   .N in i is nrow(x)
+#   eval() and a leading ! (not-join) are unwrapped
+#   simple conditions such as DT[a == 1] become a join on an index via .prepareFastSubset(), which also sets q$on, q$mult, q$nomatch and q$optimizedSubset
+# Returns .done(null.data.table()) when i is NULL
+.eval_isub = function(q, isub) {
+  x = q$x
+  callenv = q$callenv
+  names_x = q$names_x
+  if (identical(isub, NA)) {
+    # only possibility *isub* can be NA (logical) is the symbol NA itself; i.e. DT[NA]
+    # replace NA in this case with NA_integer_ as that's almost surely what user intended to
+    # return a single row with NA in all columns. (DT[0] returns an empty table, with correct types.)
+    # Any expression (including length 1 vectors) that evaluates to a single NA logical will
+    # however be left as NA logical since that's important for consistency to return empty in that
+    # case; e.g. DT[Col==3] where DT is 1 row and Col contains NA.
+    # Replacing the NA symbol makes DT[NA] and DT[c(1,NA)] consistent and provides
+    # an easy way to achieve a single row of NA as users expect rather than requiring them
+    # to know and change to DT[NA_integer_].
+    isub=NA_integer_
+  }
+  # Fixes 4994: a case where quoted expression with a "!", ex: expr = quote(!dt1); dt[eval(expr)] requires
+  # the "eval" to be checked before `as.name("!")`. Therefore interchanged.
+  restore.N = remove.N = FALSE
+  old.N = get0(".N", envir=callenv, inherits=FALSE)
+  if (!is.null(old.N)) {
+    locked.N = bindingIsLocked(".N", callenv)
+    if (locked.N) eval(call("unlockBinding", ".N", callenv))  # eval call to pass R CMD check NOTE until we find cleaner way
+    assign(".N", nrow(x), envir=callenv, inherits=FALSE)
+    restore.N = TRUE
+    # the comment below is invalid hereafter (due to fix for #1145)
+    # binding locked when .SD[.N] but that's ok as that's the .N we want anyway
+
+    # TO DO: change isub at C level s/.N/nrow(x); changing a symbol to a constant should be ok
+  } else {
+     assign(".N", nrow(x), envir=callenv, inherits=FALSE)
+     remove.N = TRUE
+  }
+  if (isub %iscall% "eval") {  # TO DO: or ..()
+    isub = eval(.massagei(isub[[2L]]), callenv, callenv)
+    if (is.expression(isub)) isub=isub[[1L]]
+  }
+  if (isub %iscall% "!") {
+    q$notjoin = TRUE
+    if (!q$missing_nomatch) stopf("not-join '!' prefix is present on i but nomatch is provided. Please remove nomatch.");
+    q$nomatch = NULL
+    isub = isub[[2L]]
+    # #932 related so that !(v1 == 1) becomes v1 == 1 instead of (v1 == 1) after removing "!"
+    if (isub %iscall% "(" && !is.name(isub[[2L]]))
+      isub = isub[[2L]]
+  }
+
+  if (is.null(isub)) return(.done(null.data.table()))
+
+  if (length(o <- .prepareFastSubset(isub = isub, x = x,
+                                            enclos =  callenv,
+                                            notjoin = q$notjoin, verbose = q$verbose))){
+    ## redirect to the is.data.table(x) == TRUE branch.
+    ## Additional flag to adapt things after bmerge:
+    q$optimizedSubset = TRUE
+    q$notjoin = o$notjoin
+    q$i = o$i
+    q$on = q$on_sub = o$on
+    q$missing_on = FALSE
+    ## the following two are ignored if i is not a data.table.
+    ## Since we are converting i to data.table, it is important to set them properly.
+    q$nomatch = NULL
+    q$mult = "all"
+  }
+  else if (!is.name(isub)) {
+    # the extra environment is only created when i uses order
+    ienv = callenv
+    if ("order" %chin% all.names(isub) && getOption("datatable.optimize") >= 1L) {
+      ienv = new.env(parent=callenv)
+      assign("order", forder, ienv)
+    }
+    # calling handlers rather than tryCatch(): they re-raise anyway and tryCatch() costs on every call with i
+    q$i = withCallingHandlers(eval(.massagei(isub), x, ienv),
+      dt_invalid_let_error = function(e) stopf("Operator := detected in i, the first argument inside DT[...], but is only valid in the second argument, j. Most often, this happens when forgetting the first comma (e.g. DT[newvar := 5] instead of DT[ , new_var := 5]). Please double-check the syntax. Run traceback(), and debugger() to get a line number."),
+      error = function(e) .checkTypos(e, names_x)
+    )
+  } else {
+    # isub is a single symbol name such as B in DT[B]
+    i = try(eval(isub, callenv, callenv), silent=TRUE)
+    if (inherits(i,"try-error") || is.function(i)) {
+      # must be "not found" since isub is a mere symbol
+      col = try(eval(isub, x), silent=TRUE)  # is it a column name?
+      msg = if (inherits(col, "try-error")) gettextf(
+        "'%s' is not found in calling scope and it is not a column name either",
+        as.character(isub)
+      ) else gettextf(
+        "'%s' is not found in calling scope, but it is a column of type %s. If you wish to select rows where that column contains TRUE, or perhaps that column contains row numbers of itself to select, try DT[(col)], DT[DT$col], or DT[col==TRUE] is particularly clear and is optimized",
+        as.character(isub), typeof(col)
+      )
+      stopf("%s. When the first argument inside DT[...] is a single symbol (e.g. DT[var]), data.table looks for var in calling scope.", msg)
+    }
+    q$i = i
+  }
+  if (restore.N) {
+    assign(".N", old.N, envir=callenv)
+    if (locked.N) lockBinding(".N", callenv)
+  }
+  if (remove.N) rm(list=".N", envir=callenv)
+  invisible()
+}
+class(.eval_isub) = "dt_query_helper"
+
+# coerce the evaluated i: a one-column numeric matrix becomes integer, a logical i absorbs a not-join, and character, factor,
+#   list and data.frame i become a data.table to join to. Returns .done(null.data.table()) when i is NULL.
+.coerce_i = function(q) {
+  i = q$i
+  notjoin = q$notjoin
+  isnull_inames = q$isnull_inames
+  if (is.matrix(i)) {
+    if (is.numeric(i) && ncol(i)==1L) { # #826 - subset DT on single integer vector stored as matrix
+      i = as.integer(i)
+    } else {
+      stopf("i is invalid type (matrix). Perhaps in future a 2 column matrix could return a list of elements of DT (in the spirit of A[B] in FAQ 2.14). Please report to data.table issue tracker if you'd like this, or add your comments to FR #657.")
+    }
+  }
+  if (is.logical(i)) {
+    if (notjoin) {
+      notjoin = FALSE
+      i = !i
+    }
+  }
+  if (is.null(i)) return(.done(null.data.table()))
+  if (is.character(i) || is.factor(i)) {
+    isnull_inames = TRUE
+    i = data.table(V1=i)   # for user convenience; e.g. DT["foo"] without needing DT[.("foo")]
+  } else if (identical(class(i),"list") && length(i)==1L && is.data.frame(i[[1L]])) { i = as.data.table(i[[1L]]) }
+  else if (identical(class(i),"data.frame")) { i = as.data.table(i) }   # TO DO: avoid these as.data.table() and use a flag instead
+  else if (identical(class(i),"list")) {
+    isnull_inames = is.null(names(i))
+    i = as.data.table(i)
+  }
+  q$i = i
+  q$notjoin = notjoin
+  q$isnull_inames = isnull_inames
+  invisible()
+}
+class(.coerce_i) = "dt_query_helper"
+
+# plan the join of x to the data.table i
+.plan_join = function(q, allow.cartesian) {
+  x = q$x
+  names_x = q$names_x
+  i = q$i
+  missing_on = q$missing_on
+  on_sub = q$on_sub
+  naturaljoin = q$naturaljoin
+  isnull_inames = q$isnull_inames
+  notjoin = q$notjoin
+  byjoin = q$byjoin
+  mult = q$mult
+  verbose = q$verbose
+  roll = q$roll
+  rollends = q$rollends
+  nomatch = q$nomatch
+  which = q$which
+  optimizedSubset = q$optimizedSubset
+  irows = q$irows
+  xo = q$xo
+  if (missing_on) {
+    if (haskey(x)) check_duplicate_key(x)
+    else stopf("When i is a data.table (or character vector), the columns to join by must be specified using the 'on=' argument (see ?data.table); by keying x (i.e., x is sorted and marked as such, see ?setkey); or by using 'on = .NATURAL' to indicate using the shared column names between x and i (i.e., a natural join). Keyed joins might have further speed benefits on very large data due to x being sorted in RAM.")
+
+    if (haskey(i)) check_duplicate_key(i)
+  } else if (identical(on_sub, as.name(".NATURAL"))) {
+    naturaljoin = TRUE
+  }
+  if (naturaljoin) { # natural join #629
+    common_names = intersect(names_x, names(i))
+    len_common_names = length(common_names)
+    if (!len_common_names) stopf("Attempting to do natural join but no common columns in provided tables")
+    if (verbose) {
+      which_cols_msg = if (len_common_names == length(x)) {
+        catf("Joining but 'x' has no key, natural join using all 'x' columns\n")
+      } else {
+        catf("Joining but 'x' has no key, natural join using: %s\n", brackify(common_names))
+      }
+    }
+    on = on_sub = common_names
+    missing_on = FALSE
+  }
+  if (!missing_on) {
+    # on = .() is now possible, #1257
+    on_ops = .parse_on(on_sub, isnull_inames, q$callenv)
+    on = on_ops[[1L]]
+    ops = on_ops[[2L]]
+    if (any(ops > 1L)) { ## fix for #4489;  ops = c("==", "<=", "<", ">=", ">", "!=")
+      allow.cartesian = TRUE
+    }
+    # TODO: collect all '==' ops first to speeden up Cnestedid
+    rightcols = colnamesInt(x, names(on), check_dups=FALSE)
+    leftcols  = colnamesInt(i, unname(on), check_dups=FALSE)
+  } else {
+    ## missing on
+    rightcols = chmatch(key(x), names_x)   # NAs here (i.e. invalid data.table) checked in bmerge()
+    leftcols = if (haskey(i))
+      chmatch(head(key(i), length(rightcols)), names(i))
+    else
+      seq_len(min(length(i),length(rightcols)))
+    rightcols = head(rightcols,length(leftcols))
+    ops = rep(1L, length(leftcols))
+  }
+  # Implementation for not-join along with by=.EACHI, #604
+  if (notjoin && (byjoin || mult != "all")) { # mult != "all" needed for #1571
+    notjoin = FALSE
+    if (verbose) {last.started.at=proc.time();catf("not-join called with 'by=.EACHI'; Replacing !i with i=setdiff_(x,i) ...");flush.console()}
+    orignames = copy(names(i))
+    i = setdiff_(x, i, rightcols, leftcols) # part of #547
+    if (verbose) {catf("done in %s\n",timetaken(last.started.at)); flush.console()}
+    setnames(i, orignames[leftcols])
+    setattr(i, 'sorted', names(i)) # since 'x' has key set, this'll always be sorted
+  }
+  i = .shallow(i, retain.key = TRUE)
+  ans = bmerge(i, x, leftcols, rightcols, roll, rollends, nomatch, mult, ops, verbose=verbose)
+  if (mult == "error") mult = "all" ## error should have been raised inside bmerge() call above already, if it wasn't continue as mult="all"
+  xo = ans$xo ## to make it available for further use.
+  # temp fix for issue spotted by Jan, test #1653.1. TODO: avoid this
+  # 'setorder', as there's another 'setorder' in generating 'irows' below...
+  if (length(ans$indices)) setorder(setDT(ans[1L:3L]), indices)
+  allLen1 = ans$allLen1
+  f__ = ans$starts
+  len__ = ans$lens
+  allGrp1 = all(ops==1L) # was previously 'ans$allGrp1'. Fixing #1991. TODO: Revisit about allGrp1 possibility for speedups in certain cases when I find some time.
+  indices__ = if (length(ans$indices)) ans$indices else seq_along(f__) # also for #1991 fix
+  # When no match, len__ is 0 for nomatch=NULL and 1 for nomatch=NA, so len__ isn't .N
+  # If using secondary key of x, f__ will refer to xo
+  if (is.na(which)) {
+    w = if (notjoin) f__!=0L else is.na(f__)
+    return(.done(if (length(xo)) fsort(xo[w], internal=TRUE) else which(w)))
+  }
+  if (mult=="all") {
+    # is by=.EACHI along with non-equi join?
+    nqbyjoin = byjoin && length(ans$indices) && !allGrp1
+    if (!byjoin || nqbyjoin) {
+      # Really, `anyDuplicated` in base is AWESOME!
+      # allow.cartesian shouldn't error if a) not-join, b) 'i' has no duplicates
+      if (verbose) {last.started.at=proc.time();catf("Constructing irows for '!byjoin || nqbyjoin' ... ");flush.console()}
+      if (allLen1) {
+        irows = f__
+      } else {
+        join.many = isTRUE(getOption("datatable.join.many")) # #914, default TRUE for backward compatibility
+        anyDups = !notjoin &&
+          (
+            # #698. When notjoin=TRUE, ignore allow.cartesian. Rows in answer will never be > nrow(x).
+            (join.many && !allow.cartesian) ||
+            # special case of scalar i match to const duplicated x, not handled by anyDuplicate: data.table(x=c(1L,1L))[data.table(x=1L), on="x"]
+            (!join.many && (length(f__) != 1L || len__ != nrow(x)))
+          ) &&
+          anyDuplicated(f__, incomparables = c(0L, NA_integer_)) > 0L
+        limit = if (anyDups) { # #742. If 'i' has no duplicates, ignore
+          if (!join.many) stopf("Joining resulted in many-to-many join. Perform quality check on your data, use mult!='all', or set 'datatable.join.many' option to TRUE to allow rows explosion.")
+          if (allow.cartesian) internal_error("checking allow.cartesian and join.many, unexpected else branch reached") # nocov
+          as.double(nrow(x)+nrow(i)) # rows in i might not match to x so old max(nrow(x),nrow(i)) wasn't enough. But this limit now only applies when there are duplicates present so the reason now for nrow(x)+nrow(i) is just to nail it down and be bigger than max(nrow(x),nrow(i)).
+        }
+        irows = vecseq(f__, len__, limit)
+      }
+      if (verbose) {cat(timetaken(last.started.at),"\n"); flush.console()} # notranslate
+      # Fix for #1092 and #1074
+      # TODO: implement better version of "any"/"all"/"which" to avoid
+      # unnecessary construction of logical vectors
+      if (is.null(nomatch) && allLen1) irows = irows[irows != 0L]
+    } else {
+      if (length(xo) && missing_on)
+        internal_error("Cannot by=.EACHI when joining to an index, yet") # nocov
+      # since f__ refers to xo later in grouping, so xo needs to be passed through to dogroups too.
+      if (length(irows))
+        internal_error("irows has length in by=.EACHI") # nocov
+    }
+    if (nqbyjoin) {
+      irows = if (length(xo)) xo[irows] else irows
+      xo = setorder(setDT(list(indices=rep.int(indices__, len__), irows=irows)))[["irows"]]
+      ans = .Call(CnqRecreateIndices, xo, len__, indices__, max(indices__), nomatch) # issue#4388 fix
+      f__ = ans[[1L]]; len__ = ans[[2L]]
+      allLen1 = FALSE # TODO; should this always be FALSE?
+      irows = NULL # important to reset
+      if (any_na(as_list(xo))) xo = xo[!is.na(xo)]
+    }
+  } else {
+    if (!byjoin) { #1287 and #1271
+      irows = f__ # len__ is set to 1 as well, no need for 'pmin' logic
+      if (is.null(nomatch)) irows = irows[len__>0L]  # 0s are len 0, so this removes -1 irows
+    }
+    # TODO: when nomatch=NA, len__ need not be allocated / set at all for mult="first"/"last"?
+    # TODO: how about when nomatch=NULL, can we avoid allocating then as well?
+  }
+  if (length(xo) && length(irows)) {
+    irows = xo[irows]   # TO DO: fsort here?
+    if (mult=="all" && !allGrp1) { # following #1991 fix, !allGrp1 will always be TRUE. TODO: revisit.
+      if (verbose) {last.started.at=proc.time();catf("Reorder irows for 'mult==\"all\" && !allGrp1' ... ");flush.console()}
+      irows = setorder(setDT(list(indices=rep.int(indices__, len__), irows=irows)))[["irows"]]
+      if (verbose) {cat(timetaken(last.started.at),"\n"); flush.console()}
+    }
+  }
+  if (optimizedSubset){
+    ## special treatment for calls like DT[x == 3] that are transformed into DT[J(x=3), on = "x==x"]
+
+    if(!.Call(CisOrderedSubset, irows, nrow(x))){
+      ## restore original order. This is a very expensive operation.
+      ## benchmarks have shown that starting with 1e6 irows, a tweak can significantly reduce time
+      ## (see #2366)
+      if (verbose) {last.started.at=proc.time();catf("Reordering %d rows after bmerge done in ... ", length(irows));flush.console()}
+      if(length(irows) < 1e6L){
+        irows = fsort(irows, internal=TRUE) ## internally, fsort on integer falls back to forderv
+        } else {
+          irows = as.integer(fsort(as.numeric(irows))) ## nocov; parallelized for numeric, but overhead of type conversion
+        }
+      if (verbose) {cat(timetaken(last.started.at), "\n");flush.console()} # notranslate
+    }
+    ## make sure, all columns are taken from x and not from i.
+    ## This is done by simply telling data.table to continue as if there was a simple subset
+    leftcols  = integer(0L)
+    rightcols = integer(0L)
+    i = irows ## important to make i not a data.table because otherwise Gforce doesn't kick in
+  }
+  q$i = i
+  if (!missing_on) q$on = on  # on= is (re)assigned above whenever it is used, and may otherwise still be an unevaluated promise
+  q$on_sub = on_sub
+  q$missing_on = missing_on
+  q$leftcols = leftcols
+  q$rightcols = rightcols
+  q$xo = xo
+  q$f__ = f__
+  q$len__ = len__
+  q$indices__ = indices__
+  q$irows = irows
+  q$mult = mult
+  q$notjoin = notjoin
+  invisible()
+}
+class(.plan_join) = "dt_query_helper"
+
+# plan the subset of rows of x when i is not a data.table (i.e. logical or numeric): sets q$irows (and q$i) with NULL
+#   meaning all rows. which=NA returns the non-matching rows via the early return protocol.
+.plan_subset = function(q) {
+  x = q$x
+  i = q$i
+  irows = q$irows
+  which = q$which
+  notjoin = q$notjoin
+  nomatch = q$nomatch
+  nomatch0 = q$nomatch0
+  if (!is.null(q$on)) {
+    stopf("logical error. i is not a data.table, but 'on' argument is provided.")
+  }
+  # TO DO: TODO: Incorporate which_ here on DT[!i] where i is logical. Should avoid i = !i (above) - inefficient.
+  # i is not a data.table
+  if (!is.logical(i) && !is.numeric(i)) stopf("i has evaluated to type %s. Expecting logical, integer or double.", typeof(i))
+  if (is.logical(i)) {
+    if (is.na(which)) { # #4411 i filter not optimized to join: DT[A > 1, which = NA]
+      ## we need this branch here, not below next to which=TRUE because irows=i=which(i) will filter out NAs: DT[A > 10, which = NA] will be incorrect
+      if (notjoin) internal_error("notjoin and which=NA (non-matches), huh") # nocov
+      return(.done(which(is.na(i) | !i)))
+    }
+    if (length(i)==1L  # to avoid unname copy when length(i)==nrow (normal case we don't want to slow down)
+      && isTRUE(unname(i))) { irows=i=NULL }  # unname() for #2152 - length 1 named logical vector.
+    # NULL is efficient signal to avoid creating 1:nrow(x) but still return all rows, fixes #1249
+
+    else if (length(i)<=1L) { irows=i=integer(0L) }
+    # FALSE, NA and empty. All should return empty data.table. The NA here will be result of expression,
+    # where for consistency of edge case #1252 all NA to be removed. If NA is a single NA symbol, it
+    # was auto converted to NA_integer_ higher up for ease of use and convenience. We definitely
+    # don't want base R behaviour where DF[NA,] returns an entire copy filled with NA everywhere.
+
+    else if (length(i)==nrow(x)) { irows=i=which(i) }
+    # The which() here auto removes NA for convenience so user doesn't need to remember "!is.na() & ..."
+    # Also this which() is for consistency of DT[colA>3,which=TRUE] and which(DT[,colA>3])
+    # Assigning to 'i' here as well to save memory, #926.
+
+    else stopf("i evaluates to a logical vector length %d but there are %d rows. Recycling of logical i is no longer allowed as it hides more bugs than is worth the rare convenience. Explicitly use rep(...,length=.N) if you really need to recycle.", length(i), nrow(x))
+  } else {
+    irows = as.integer(i)  # e.g. DT[c(1,3)] and DT[c(-1,-3)] ok but not DT[c(1,-3)] (caught as error)
+    if (nomatch0) warningf("Please use nomatch=NULL instead of nomatch=0; see news item 5 in v1.12.0 (Jan 2019)")
+                  # warning only for this case where nomatch was ignored before v1.14.2; #3109
+    irows = .Call(CconvertNegAndZeroIdx, irows, nrow(x),
+                  is.null(q$jsub) || q$root!=":=",   # allowOverMax (NA when selecting, error when assigning)
+                  !is.null(nomatch))            # allowNA=false when nomatch=NULL #3109, true when nomatch=NA #3666
+    # simplifies logic from here on: can assume positive subscripts (no zeros), for nomatch=NULL also no NAs
+    # maintains Arun's fix for #2697 (test 1042)
+    # efficient in C with more detailed helpful messages when user mixes positives and negatives
+    # falls through quickly (no R level allocs) if all items are within range [1,max] with no zeros or negatives
+    # minor TO DO: can we merge this with check_idx in fcast.c/subset ?
+  }
+  q$i = i
+  q$irows = irows
+  invisible()
+}
+class(.plan_subset) = "dt_query_helper"
+
+# not-join, DT[!i]: invert q$irows into the rows of x not matched by i, after which the query proceeds as a row subset
+.invert_notjoin = function(q) {
+  x = q$x
+  irows = q$irows
+  byjoin = q$byjoin
+  nomatch = q$nomatch
+  verbose = q$verbose
+  if (byjoin || !is.integer(irows) || !is.null(nomatch)) internal_error("notjoin but byjoin or !integer or nomatch==NA") # nocov
+  irows = irows[irows!=0L]
+  if (verbose) {last.started.at=proc.time();catf("Inverting irows for notjoin done in ... ");flush.console()}
+  i = irows = if (length(irows)) seq_len(nrow(x))[-irows] else NULL  # NULL meaning all rows i.e. seq_len(nrow(x))
+  if (verbose) cat(timetaken(last.started.at), "\n") # notranslate
+  leftcols = integer()  # proceed as if row subset from now on, length(leftcols) is switched on later
+  rightcols = integer()
+  # Doing this once here, helps speed later when repeatedly subsetting each column. R's [irows] would do this for each
+  # column when irows contains negatives.
+  q$i = i
+  q$irows = irows
+  q$leftcols = leftcols
+  q$rightcols = rightcols
+  invisible()
+}
+class(.invert_notjoin) = "dt_query_helper"
+
+# analyze substituted q$jsub before i is evaluated:
+#   * alias .() to list()
+#   * decide with=FALSE for j such as DT[, 1:2], DT[, "a"] or DT[, ..cols]
+#   * unwrap {} and a top level eval()
+#   * := or let()
+.analyze_jsub = function(q) {
+  x = q$x
+  names_x = q$names_x
+  callenv = q$callenv
+  missingby = q$missingby
+  missing_i = q$missing_i
+  missing_nomatch = q$missing_nomatch
+  keyby = q$keyby
+  jsub = q$jsub
+  with = q$with
+  ..syms = q$..syms
+  av = q$av
+  jsub = replace_dot_alias(jsub)
+  root = root_name(jsub)
+  # exclude '..1' etc. for #5460
+  av = all.vars(jsub)
+  if (any(startsWith(av, ".."))) av = grepv("^[.][.](?:[.]|[0-9]+)$", av, invert=TRUE)  # the regex costs
+  all..names = FALSE
+  if ((.is_withFALSE_range(jsub, x, root, av)) ||
+      (root %chin% c("-","!") && jsub[[2L]] %iscall% '(' && jsub[[2L]][[2L]] %iscall% ':') || ## x[, !(V8:V10)]
+      ( (!length(av) || (all..names <- all(startsWith(av, "..")))) &&                         ## x[, "V1"]; x[, ..v]
+        root %chin% c("","c","paste","paste0","-","!") &&                                     ## x[, c("V1","V2")]; x[, paste("V",1:2,sep="")]; x[, paste0("V",1:2)]
+        missingby )) {   # test 763. TODO: likely that !missingby iff with==TRUE (so, with can be removed)
+    # When no variable names (i.e. symbols) occur in j, scope doesn't matter because there are no symbols to find.
+    # If variable names do occur, but they are all prefixed with .., then that means look up in calling scope.
+    # Automatically set with=FALSE in this case so that DT[,1], DT[,2:3], DT[,"someCol"] and DT[,c("colB","colD")]
+    # work as expected.  As before, a vector will never be returned, but a single column data.table
+    # for type consistency with >1 cases. To return a single vector use DT[["someCol"]] or DT[[3]].
+    # The root==":" is to allow DT[,colC:colH] even though that contains two variable names.
+    # root == "-" or "!" is for tests 1504.11 and 1504.13 (a : with a ! or - modifier root)
+    # We don't want to evaluate j at all in making this decision because i) evaluating could itself
+    # increment some variable and not intended to be evaluated a 2nd time later on and ii) we don't
+    # want decisions like this to depend on the data or vector lengths since that can introduce
+    # inconsistency reminiscent of drop=TRUE in [.data.frame that we seek to avoid.
+    with=FALSE
+    if (all..names) {
+      for (..name in av) {
+        name = substr(..name, 3L, nchar(..name))
+        if (!nzchar(name)) stopf("The symbol .. is invalid. The .. prefix must be followed by at least one character.")
+        parent_has_..name = exists(..name, where=callenv)
+        if (!exists(name, where=callenv)) {
+          suggested = if (parent_has_..name)
+            gettextf(" Variable '..%s' does exist in calling scope though, so please just removed the .. prefix from that variable name in calling scope.", name)
+          # We have recommended 'manual' .. prefix in the past, so try to be helpful
+          else
+            ""
+          stopf("Variable '%s' is not found in calling scope. Looking in calling scope because you used the .. prefix.%s", name, suggested)
+        } else if (parent_has_..name) {
+          warningf("Both '%1$s' and '..%1$s' exist in calling scope. Please remove the '..%1$s' variable in calling scope for clarity.", name)
+        }
+      }
+      ..syms = av
+    }
+  } else if (is.name(jsub)) {
+    if (startsWith(as.character(jsub), "..")) internal_error("DT[, ..var] should be dealt with by the branch above now.") # nocov
+    if (!with && !exists(as.character(jsub), where=callenv))
+      stopf("Variable '%s' is not found in calling scope. Looking in calling scope because you set with=FALSE. Also, please use .. symbol prefix and remove with=FALSE.", as.character(jsub))
+  }
+  if (root=="{") {
+    if (length(jsub) == 2L) {
+      jsub = jsub[[2L]]  # to allow {} wrapping of := e.g. [,{`:=`(...)},] [#376]
+      root = root_name(jsub)
+    } else if (length(jsub) > 2L && jsub[[2L]] %iscall% ":=") {
+      #2142 -- j can be {} and have length 1
+      stopf("Invalid use of `:=` inside `{}`. `:=` must be the only expression inside `{}` when used in `j`. Instead of: DT[{tmp1 <- ...; tmp2 <- ...; someCol := tmp1 * tmp2}], Use: DT[, someCol := {tmp1 <- ...; tmp2 <- ...; tmp1 * tmp2}]")
+    }
+  }
+  if (root=="eval" && !any(all.vars(jsub[[2L]]) %chin% names_x)) {
+    # TODO: this && !any depends on data. Can we remove it?
+    # Grab the dynamic expression from calling scope now to give the optimizer a chance to optimize it
+    # Only when top level is eval call.  Not nested like x:=eval(...) or `:=`(x=eval(...), y=eval(...))
+    jsub = eval(jsub[[2L]], callenv, callenv)  # this evals the symbol to return the dynamic expression
+    if (is.expression(jsub)) jsub = jsub[[1L]]    # if expression, convert it to call
+    # Note that the dynamic expression could now be := (new in v1.9.7)
+    jsub = replace_dot_alias(jsub)
+    root = root_name(jsub)
+  }
+  if (root == ":=" || root == "let") { # let(...) as alias for :=(...) (#3795)
+    if (root == "let")
+      jsub[[1L]] = as.symbol(":=")
+    q$allow.cartesian=TRUE   # (see #800)
+    if (!missing_i && keyby)
+      stopf(":= with keyby is only possible when i is not supplied since you can't setkey on a subset of rows. Either change keyby to by or remove i")
+    if (!missing_nomatch) {
+      warningf("nomatch isn't relevant together with :=, ignoring nomatch")
+      q$nomatch=NULL
+    }
+  }
+  q$jsub = jsub
+  q$root = root
+  q$av = av
+  q$with = with
+  q$..syms = ..syms
+  invisible()
+}
+class(.analyze_jsub) = "dt_query_helper"
+
+# j with with=FALSE (explicit or decided by .analyze_jsub()) selects columns by name, number or logical, optionally negated with ! or -.
+.select_with_false = function(q) {
+  x = q$x
+  names_x = q$names_x
+  callenv = q$callenv
+  jsub = q$jsub
+  ..syms = q$..syms
+  irows = q$irows
+  leftcols = q$leftcols
+  if (jsub %iscall% ":=") stopf("`:=` is only supported under with=TRUE, see ?`:=`.")
+  # missingby was already checked above before dealing with i
+  if (jsub %iscall% c("!", "-") && length(jsub)==2L) {  # length 2 to only match unary, #2109
+    notj = TRUE
+    jsub = jsub[[2L]]
+  } else notj = FALSE
+  # fix for #1216, make sure the parentheses are peeled from expr of the form (((1:4)))
+  while (jsub %iscall% "(") jsub = as.list(jsub)[[-1L]]
+  if (jsub %iscall% ":" && length(jsub)==3L) {
+    j = eval(jsub, setattr(as.list(seq_along(x)), 'names', names_x), callenv) # else j will be evaluated for the first time on next line
+  } else {
+    names(..syms) = ..syms
+    j = eval(jsub, lapply(substr(..syms, 3L, nchar(..syms)), get, pos=callenv), callenv)
+  }
+  if (is.logical(j)) j = which(j)
+  if (!length(j) && !notj) return(.done(null.data.table()))
+  if (is.factor(j)) j = as.character(j)  # fix for FR: #358
+  if (is.character(j)) {
+    if (notj) {
+      if (anyNA(idx <- chmatch(j, names_x)))
+        warningf(ngettext(sum(is.na(idx)), "column not removed because not found: %s", "columns not removed because not found: %s"),
+                 brackify(j[is.na(idx)]), domain=NA)
+      # all duplicates of the name in names(x) must be removed; e.g. data.table(x=1, y=2, x=3)[, !"x"] should just output 'y'.
+      w = !names_x %chin% j
+      ansvars = names_x[w]
+      ansvals = which(w)
+    } else {
+      # if DT[, c("x","x")] and "x" is duplicated in names(DT), we still subset only the first. Because dups are unusual and
+      # it's more common to select the same column a few times. A syntax would be needed to distinguish these intents.
+      ansvars = j   # x. and i. prefixes may be in here, they'll result in NA and will be dealt with further below if length(leftcols)
+      ansvals = chmatch(ansvars, names_x)   # not chmatchdup()
+    }
+    if (!length(ansvals)) return(.done(null.data.table()))
+    if (!length(leftcols)) {
+      if (!anyNA(ansvals)) return(.done(.Call(CsubsetDT, x, irows, ansvals)))
+      else stopf(ngettext(sum(is.na(ansvals)), "column not found: %s", "columns not found: %s"),
+                 brackify(ansvars[is.na(ansvals)]), domain=NA)
+    }
+    # else the NA in ansvals are for join inherited scope (test 1973), and NA could be in irows from join and data in i should be returned (test 1977)
+    #   in both cases leave to the R-level subsetting of i and x together further below
+  } else if (is.numeric(j)) {
+    j = as.integer(j)
+    if (any(w <- (j>ncol(x)))) stopf("Item %d of j is %d which is outside the column number range [1,ncol=%d]", idx <- which.first(w), j[idx], ncol(x))
+    j = j[j!=0L]
+    if (any(j<0L)) {
+      if (any(j>0L)) stopf("j mixes positives and negatives")
+      j = seq_along(x)[j]  # all j are <0 here
+    }
+    # 3013 -- handle !FALSE in column subset in j via logical+with
+    if (notj) j = seq_along(x)[if (length(j)) -j else TRUE]
+    if (!length(j)) return(.done(null.data.table()))
+    return(.done(.Call(CsubsetDT, x, irows, j)))
+  } else {
+    stopf("When with=FALSE, j-argument should be of type logical/character/integer indicating the columns to select.") # fix for #1440.
+  }
+  q$jsub = jsub
+  q$ansvars = ansvars
+  q$ansvals = ansvals
+  invisible()
+}
+class(.select_with_false) = "dt_query_helper"
+
+# analyze by= (or keyby=) before j, since .SD excludes the by columns:
+#   * evaluate the grouping vectors into q$byval, named q$bynames
+#   * with i, evaluate by on the subset x[irows]
+#   * detect whether the groups are already in key or index order (q$bysameorder, q$byindex)
+.analyze_by = function(q) {
+  x = q$x
+  names_x = q$names_x
+  callenv = q$callenv
+  verbose = q$verbose
+  by = q$by
+  bysub = q$bysub
+  keyby = q$keyby
+  byjoin = q$byjoin
+  bynull = q$bynull
+  missingby = q$missingby
+  irows = q$irows
+  rightcols = q$rightcols
+  jsub = q$jsub
+  nomatch = q$nomatch
+  mult = q$mult
+  roll = q$roll
+  rollends = q$rollends
+  xnrow = q$xnrow
+  byval = q$byval
+  bysubl = q$bysubl
+  bysameorder = q$bysameorder
+  byindex = q$byindex
+  orderedirows = q$orderedirows
+  bynames = NULL
+  allbyvars = NULL
   if (byjoin) {
-    # The groupings come instead from each row of the i data.table.
-    # Much faster for a few known groups vs a 'by' for all followed by a subset
-    if (!is.data.table(i)) stopf("logical error. i is not a data.table, but mult='all' and 'by'=.EACHI")
-    byval = i
-    bynames = if (missing(on)) head(key(x),length(leftcols)) else names(on)
-    allbyvars = NULL
-    bysameorder = (haskey(i) && identical(leftcols, chmatch(head(key(i),length(leftcols)), names(i)))) || # leftcols leading subset of key(i); see #4917
-                  (roll==FALSE && is.sorted(f__)) # roll==FALSE is fix for #1010
-    ##  'av' correct here ??  *** TO DO ***
-    xjisvars = intersect(av, names_x[rightcols])  # no "x." for xvars.
-    # if 'get' is in 'av' use all cols in 'i', fix for bug #34
-    # added 'mget' - fix for #994
-    jisvars = if (any(c("get", "mget") %chin% av)) names_i else intersect(gsub("^i[.]","", setdiff(av, xjisvars)), names_i)
-    # JIS (non join cols) but includes join columns too (as there are named in i)
-    if (length(jisvars)) {
-      tt = min(nrow(i),1L)  # min() is here for when nrow(i)==0
-      SDenv$.iSD = i[tt,jisvars,with=FALSE]
-      for (ii in jisvars) {
-        assign(ii, SDenv$.iSD[[ii]], SDenv)
-        assign(paste0("i.",ii), SDenv$.iSD[[ii]], SDenv)
+    bynames = names_x[rightcols]
+  } else if (!missingby) {
+    # deal with by before j because we need byvars when j contains .SD
+    # may evaluate to NULL | character() | "" | list(), likely a result of a user expression where no-grouping is one case being loop'd through
+    bysubl = as.list.default(bysub)
+    bysuborig = bysub
+    if (".I" %in% bysubl) {  #1732
+      if (!is.symbol(bysub) && (length(bysubl)!=2L || !is.symbol(bysubl[[2L]]) || !(bysubl[[1L]] %chin% c(".","c","list"))))
+        stopf("'by' contains .I but only the following are currently supported: by=.I, by=.(.I), by=c(.I), by=list(.I)")
+      bysub = irows %||% seq_len(nrow(x))
+      bysuborig = as.symbol("I")
+    }
+    if (is.name(bysub) && !(bysub %chin% names_x)) {  # TO DO: names(x),names(i),and i. and x. prefixes
+      bysub = eval(bysub, callenv, callenv)
+      # fix for # 5106 - http://stackoverflow.com/questions/19983423/why-by-on-a-vector-not-from-a-data-table-column-is-very-slow
+      # case where by=y where y is not a column name, and not a call/symbol/expression, but an atomic vector outside of DT.
+      # note that if y is a list, this'll return an error (not sure if it should).
+      if (is.atomic(bysub)) bysubl = list(bysuborig) else bysubl = as.list.default(bysub)
+    }
+    if (length(bysubl) && identical(bysubl[[1L]],quote(eval))) {    # TO DO: or by=..()
+      bysub = eval(bysubl[[2L]], callenv, callenv)
+      bysub = replace_dot_alias(bysub) # fix for #1298
+      if (is.expression(bysub)) bysub=bysub[[1L]]
+      bysubl = as.list.default(bysub)
+    } else if (bysub %iscall% c("c","key","names", "intersect", "setdiff")) {
+      # catch common cases, so we don't have to copy x[irows] for all columns
+      # *** TO DO ***: try() this eval first (as long as not list() or .()) and see if it evaluates to column names
+      # to avoid the explicit c,key,names which already misses paste("V",1:10) for example
+      #        tried before but since not wrapped in try() it failed on some tests
+      # or look for column names used in this by (since if none it wouldn't find column names anyway
+      # when evaled within full x[irows]).  Trouble is that colA%%2L is a call and should be within frame.
+      tt = eval(bysub, callenv, callenv)
+      if (!is.character(tt)) stopf("by=c(...), key(...) or names(...) must evaluate to 'character'")
+      bysub=tt
+    } else if (is.call(bysub) && !(bysub %iscall% c("list", "as.list", "{", ".", ":"))) {
+      # potential use of function, ex: by=month(date). catch it and wrap with "(", because we need to set "bysameorder" to FALSE as we don't know if the function will return ordered results just because "date" is ordered. Fixes #2670.
+      bysub = as.call(c(as.name('('), list(bysub)))
+      bysubl = as.list.default(bysub)
+    } else if (bysub %iscall% ".") bysub[[1L]] = quote(list)
+
+    if (mode(bysub) == "character") {
+      if (any(grepl(",", bysub, fixed = TRUE))) {
+        if (length(bysub) > 1L) stopf("'by' is a character vector length %d but one or more items include a comma. Either pass a vector of column names (which can contain spaces, but no commas), or pass a vector length 1 containing comma separated column names. See ?data.table for other possibilities.", length(bysub))
+        bysub = cols_from_csv(bysub)
+      }
+      bysub = gsub("^`(.*)`$", "\\1", bysub) # see test 138
+      nzidx = nzchar(bysub)
+      # by='' means by=NULL, tests 592&596
+      if (!all(nzidx)) {
+        if (length(bysub) > 1L) stopf("At least one entry of by is empty")
+        bysub = NULL
+      } else {
+        bysub = as.call(c(list(quote(list)), lapply(bysub, as.name)))
+      }
+      bysubl = as.list.default(bysub)
+    }
+    if (any(c("eval","evalq","eval.parent","local","get","mget","dynGet") %chin% all.names(bysub)))
+      # when the 'by' expression includes get/mget/eval, all.vars cannot be trusted to infer all used columns, #4981
+      allbyvars = NULL
+    else
+      allbyvars = intersect(all.vars(bysub), names_x)
+
+    orderedirows = .Call(CisOrderedSubset, irows, nrow(x))  # TRUE when irows is NULL (i.e. no i clause). Similar but better than is.sorted(f__)
+    bysameorder = byindex = FALSE
+    if (!bysub %iscall% ":" && ##Fix #4285
+        all(vapply_1b(bysubl, is.name))) {
+      bysameorder = orderedirows && haskey(x) && length(allbyvars) && identical(allbyvars,head(key(x),length(allbyvars)))
+      # either bysameorder or byindex can be true but not both. TODO: better name for bysameorder might be bykeyx
+      if (!bysameorder && keyby && !length(irows) && isTRUE(getOption("datatable.use.index"))) {
+        # TODO: could be allowed if length(irows)>1 but then the index would need to be squashed for use by uniqlist, #3062
+        # find if allbyvars is leading subset of any of the indices; add a trailing "__" to fix #3498 where a longer column name starts with a shorter column name
+        tt = paste(c(allbyvars,""), collapse="__")
+        w = which.first(startsWith(paste0(indices(x), "__"), tt))
+        if (!is.na(w)) {
+          byindex = indices(x)[w]
+          if (!length(getindex(x, byindex))) {
+            if (verbose) catf("by index '%s' but that index has 0 length. Ignoring.\n", byindex)
+            byindex=FALSE
+          }
+        }
       }
     }
 
-  } else {
-    # Find the groups, using 'byval' ...
-    if (missingby) internal_error("by= is missing")   # nocov
-
-    if (length(byval) && length(byval[[1L]])) {
-      if (!bysameorder && isFALSE(byindex)) {
-        if (verbose) {last.started.at=proc.time();catf("Finding groups using forderv ... ");flush.console()}
-        o__ = forderv(byval, sort=keyby, retGrp=TRUE)
-        # The sort= argument is called sortGroups at C level. It's primarily for saving the sort of unique strings at
-        # C level for efficiency when by= not keyby=. Other types also retain appearance order, but at byte level to
-        # minimize data movement and benefit from skipping subgroups which happen to be grouped but not sorted. This byte
-        # appearance order is not the same as the order of group values within by= columns, so the 2nd forder below is
-        # still needed to get the group appearance order. Always passing sort=TRUE above won't change any result at all
-        # (tested and confirmed), it'll just make by= slower. It must be TRUE when keyby= though since the key is just
-        # marked afterwards.
-        # forderv() returns empty integer() if already ordered to save allocating 1:xnrow
-        bysameorder = orderedirows && !length(o__)
-        if (verbose) {
-          cat(timetaken(last.started.at),"\n")
-          last.started.at=proc.time()
-          catf("Finding group sizes from the positions (can be avoided to save RAM) ... ")
-          flush.console()  # for windows
-        }
-        f__ = attr(o__, "starts", exact=TRUE)
-        len__ = uniqlengths(f__, xnrow)
-        if (verbose) {cat(timetaken(last.started.at),"\n"); flush.console()}
-        if (!bysameorder && !keyby) {
-          # TO DO: lower this into forder.c
-          if (verbose) {last.started.at=proc.time();catf("Getting back original order ... ");flush.console()}
-          firstofeachgroup = o__[f__]
-          if (length(origorder <- forderv(firstofeachgroup))) {
-            f__ = f__[origorder]
-            len__ = len__[origorder]
-          }
-          if (verbose) {cat(timetaken(last.started.at),"\n"); flush.console()}
-        }
-        if (!orderedirows && !length(o__)) o__ = seq_len(xnrow)  # temp fix.  TODO: revisit orderedirows
+    if (is.null(irows)) {
+      if (bysub %iscall% ':' && length(bysub)==3L && is.name(bysub[[2L]]) && is.name(bysub[[3L]])) {
+        byval = eval(bysub, setattr(as.list(seq_along(x)), 'names', names_x), callenv)
+        byval = as.list(x)[byval]
+      } else byval = eval(bysub, x, callenv)
+    } else {
+      # length 0 when i returns no rows
+      if (!is.integer(irows)) internal_error("irows isn't integer") # nocov
+      # Passing irows as i to x[] below has been troublesome in a rare edge case.
+      # irows may contain NA, 0, negatives and >nrow(x) here. That's all ok.
+      # But we may need i join column values to be retained (where those rows have no match), hence we tried eval(isub)
+      # in 1.8.3, but this failed test 876.
+      # TO DO: Add a test like X[i,sum(v),by=i.x2], or where by includes a join column (both where some i don't match).
+      # TO DO: Make xss directly, rather than recursive call.
+      if (is.null(nomatch)) irows = irows[irows!=0L]   # TO DO: can be removed now we have CisSortedSubset
+      if (length(allbyvars)) {    ###############  TO DO  TO DO  TO DO  ###############
+        if (verbose) catf("i clause present and columns used in by detected, only these subset: %s\n", brackify(allbyvars))
+        xss = `[.data.table`(x,irows,allbyvars,with=FALSE,nomatch=nomatch,mult=mult,roll=roll,rollends=rollends)
       } else {
-        if (verbose) last.started.at=proc.time();
-        if (bysameorder) {
-          if (verbose) {catf("Finding groups using uniqlist on key ... ");flush.console()}
-          f__ = uniqlist(byval)
+        if (verbose) catf("i clause present but columns used in by not detected. Having to subset all columns before evaluating 'by': '%s'\n", deparse(by))
+        xss = `[.data.table`(x,irows,nomatch=nomatch,mult=mult,roll=roll,rollends=rollends)
+      }
+      if (bysub %iscall% ':' && length(bysub)==3L) {
+        byval = eval(bysub, setattr(as.list(seq_along(xss)), 'names', names(xss)), callenv)
+        byval = as.list(xss)[byval]
+      } else byval = eval(bysub, xss, callenv)
+      xnrow = nrow(xss)
+      # TO DO: pass xss (x subset) through into dogroups. Still need irows there (for :=), but more condense
+      # and contiguous to use xss to form .SD in dogroups than going via irows
+    }
+    if (!length(byval) && xnrow>0L) {
+      # see missingby up above for comments
+      # by could be NULL or character(0L) for example (e.g. passed in as argument in a loop of different bys)
+      bysameorder = FALSE  # 1st and only group is the entire table, so could be TRUE, but FALSE to avoid
+                 # a key of empty character()
+      byval = list()
+      bynames = allbyvars = NULL
+      # the rest now fall through
+    } else bynames = names(byval)
+    if (is.atomic(byval) || is.null(byval)) {
+      if (is.character(byval) && length(byval)<=ncol(x) && !(is.name(bysub) && bysub %chin% names_x) ) {
+        stopf("'by' appears to evaluate to column names but isn't c() or key(). Use by=list(...) if you can. Otherwise, by=eval%s should work. This is for efficiency so data.table can detect which columns are needed.", deparse(bysub))
+      } else {
+        # by may be a single unquoted column name but it must evaluate to list so this is a convenience to users. Could also be a single expression here such as DT[,sum(v),by=colA%%2]
+        byval = list(byval)
+        bysubl = c(as.name("list"),bysuborig)  # for guessing the column name below
+        if (is.name(bysuborig))
+          bynames = as.character(bysuborig)
+        else
+          bynames = names(byval)
+      }
+    }
+    if (!is.list(byval)) stopf("'by' or 'keyby' must evaluate to a vector or a list of vectors (where 'list' includes data.table and data.frame which are lists, too)")
+    if (length(byval)==1L && is.null(byval[[1L]])) bynull=TRUE #3530 when by=(function()NULL)()
+    if (!bynull) for (jj in seq_along(byval)) {
+      if (!(this_type <- typeof(byval[[jj]])) %chin% ORDERING_TYPES) {
+        stopf("Column or expression %d of 'by' or 'keyby' is type '%s' which is not currently supported. If you have a compelling use case, please add it to https://github.com/Rdatatable/data.table/issues/1597. As a workaround, consider converting the column to a supported type, e.g. by=sapply(list_col, toString), whilst taking care to maintain distinctness in the process.", jj, this_type)
+      }
+    }
+    tt = lengths(byval)
+    if (any(tt!=xnrow)) {
+      stopf(ngettext(length(tt),
+                     "The item in the 'by' or 'keyby' list is length %s. Each must be length %d; the same length as there are rows in x (after subsetting if i is provided).",
+                     "The items in the 'by' or 'keyby' list have lengths %s. Each must be length %d; the same length as there are rows in x (after subsetting if i is provided)."),
+            brackify(tt), xnrow, domain=NA)
+    }
+    if (is.null(bynames)) bynames = rep.int("",length(byval))
+    if (length(idx <- which(!nzchar(bynames))) && !bynull) {
+      # TODO: improve this and unify auto-naming of jsub and bysub
+      if (is.name(bysubl[[1L]]) && bysubl[[1L]] == '{') bysubl = bysubl[[length(bysubl)]] # fix for #3156
+      for (jj in idx) {
+        # Best guess. Use "month" in the case of by=month(date), use "a" in the case of by=a%%2
+        byvars = all.vars(bysubl[[jj+1L]], functions = TRUE)
+        if (length(byvars) == 1L) tt = byvars
+        else {
+          # take the first variable that is (1) not eval (#3758) and (2) starts with a character that can't start a variable name
+          tt = grepv("^eval$|^[^[:alpha:]. ]", byvars, invert=TRUE)
+          # byvars but exclude functions or `0`+`1` becomes `+`
+          tt = if (length(tt)) tt[1L] else all.vars(bysubl[[jj+1L]])[1L]
+        }
+        # fix for #497
+        if (length(byvars) > 1L && tt %chin% all.vars(jsub, FALSE)) {
+          bynames[jj] = deparse(bysubl[[jj+1L]])
+          if (verbose)
+            catf("by-expression '%s' is not named, and the auto-generated name '%s' clashed with variable(s) in j. Therefore assigning the entire by-expression as name.\n", bynames[jj], tt)
+        }
+        else bynames[jj] = tt
+        # if user doesn't like this inferred name, user has to use by=list() to name the column
+      }
+      # Fix for #1334
+      if (anyDuplicated(bynames)) {
+        bynames = make.unique(bynames)
+      }
+    }
+    setattr(byval, "names", bynames)  # byval is just a list not a data.table hence setattr not setnames
+  }
+  q$allbyvars = allbyvars
+  q$byindex = byindex
+  q$bynames = bynames
+  q$bynull = bynull
+  q$bysameorder = bysameorder
+  q$bysub = bysub
+  q$bysubl = bysubl
+  q$byval = byval
+  q$irows = irows
+  q$xnrow = xnrow
+  q$orderedirows = orderedirows
+  invisible()
+}
+class(.analyze_by) = "dt_query_helper"
+
+# find the columns j uses:
+#   * q$av, all symbols in j, and q$use.I
+#   * q$ansvars/q$ansvals, the columns of x and i needed
+#   * q$sdvars, the columns of .SD (.SDcols, or all non-by columns when j uses .SD, get, mget or eval)
+#   * q$non_sdvars, the columns j uses alongside .SD
+.analyze_sd = function(q) {
+  x = q$x
+  names_x = q$names_x
+  names_i = q$names_i
+  callenv = q$callenv
+  verbose = q$verbose
+  jsub = q$jsub
+  missing_SDcols = q$missing_SDcols
+  SDcols_sub = q$SDcols_sub
+  xdotprefix = q$xdotprefix
+  idotprefix = q$idotprefix
+  bynames = q$bynames
+  allbyvars = q$allbyvars
+  non_sdvars = q$non_sdvars
+  ansvars = q$ansvars
+  ansvals = q$ansvals
+  sdvars = q$sdvars
+  av = all.vars(jsub,TRUE)  # TRUE fixes bug #1294 which didn't see b in j=fns[[b]](c)
+  use.I = ".I" %chin% av
+  if (any(c(".SD","eval","get","mget") %chin% av)) {
+    if (missing_SDcols) {
+      # here we need to use '.dupdiff' instead of 'setdiff'. Ex: setdiff(c("x", "x"), NULL) will give 'x'.
+      # slight memory efficiency boost if we only store sdvars if it differs from ansvars, but a bit tricky to examine all the uses here
+      ansvars = sdvars = .dupdiff(names_x, union(bynames, allbyvars))   # TO DO: allbyvars here for vars used by 'by'. Document.
+      # just using .SD in j triggers all non-by columns in the subset even if some of
+      # those columns are not used. It would be tricky to detect whether the j expression
+      # really does use all of the .SD columns or not, hence .SDcols for grouping
+      # over a subset of columns
+
+      # all duplicate columns must be matched, because nothing is provided
+      ansvals = chmatchdup(ansvars, names_x)
+    } else {
+      # FR #355 - negative numeric and character indices for SDcols
+      colsub = SDcols_sub
+      # peel from parentheses before negation so (-1L) works as well: as.data.table(as.list(1:3))[, .SD,.SDcols=(-1L)] #4231
+      while(colsub %iscall% "(") colsub = as.list(colsub)[[-1L]]
+      # fix for R-Forge #5190. colsub[[1L]] gave error when it's a symbol.
+      # NB: _unary_ '-', not _binary_ '-' (#5826). Test for '!' length-2 should be redundant but low-cost & keeps code concise.
+      if (colsub %iscall% c("!", "-") && length(colsub) == 2L) {
+        negate_sdcols = TRUE
+        colsub = colsub[[2L]]
+      } else negate_sdcols = FALSE
+      # fix for #1216, make sure the parentheses are peeled from expr of the form (((1:4)))
+      while(colsub %iscall% "(") colsub = as.list(colsub)[[-1L]]
+      if (colsub %iscall% ':' && length(colsub)==3L && !is.call(colsub[[2L]]) && !is.call(colsub[[3L]])) {
+        # .SDcols is of the format a:b, ensure none of : arguments is a call data.table(V1=-1L, V2=-2L, V3=-3L)[,.SD,.SDcols=-V2:-V1] #4231
+        .SDcols = eval(colsub, setattr(as.list(seq_along(x)), 'names', names_x), callenv)
+      } else {
+        if (colsub %iscall% 'patterns') {
+          patterns_list_or_vector = eval_with_cols(colsub, names_x, callenv)
+          .SDcols = if (is.list(patterns_list_or_vector)) {
+            # each pattern gives a new filter condition, intersect the end result
+            Reduce(intersect, patterns_list_or_vector)
+          } else {
+            patterns_list_or_vector
+          }
         } else {
-          if (!is.character(byindex) || length(byindex)!=1L) internal_error("byindex not the index name")  # nocov
-          if (verbose) {catf("Finding groups using uniqlist on index '%s' ... ", byindex);flush.console()}
-          o__ = getindex(x, byindex)
-          if (is.null(o__)) internal_error("byindex not found")  # nocov
-          f__ = uniqlist(byval, order=o__)
+          .SDcols = eval(colsub, callenv, callenv)
+          # allow filtering via function in .SDcols, #3950
+          if (is.function(.SDcols)) {
+            .SDcols = lapply(x, .SDcols)
+            if (any(idx <- lengths(.SDcols) > 1L | vapply_1c(.SDcols, typeof) != 'logical' | vapply_1b(.SDcols, anyNA)))
+              stopf("When .SDcols is a function, it is applied to each column; the output of this function must be a non-missing boolean scalar signalling inclusion/exclusion of the column. However, these conditions were not met for: %s", brackify(names(x)[idx]))
+            .SDcols = unlist(.SDcols, use.names = FALSE)
+          }
         }
-        if (verbose) {
-          cat(timetaken(last.started.at),"\n")
-          last.started.at=proc.time()
-          catf("Finding group sizes from the positions (can be avoided to save RAM) ... ")
-          flush.console()  # for windows
+      }
+      if (anyNA(.SDcols))
+        stopf(".SDcols missing at the following indices: %s", brackify(which(is.na(.SDcols))))
+      if (is.logical(.SDcols)) {
+        if (length(.SDcols)!=length(x)) stopf(".SDcols is a logical vector of length %d but there are %d columns", length(.SDcols), length(x))
+        ansvals = which_(.SDcols, !negate_sdcols)
+        ansvars = sdvars = names_x[ansvals]
+      } else if (is.numeric(.SDcols)) {
+        .SDcols = as.integer(.SDcols)
+        # if .SDcols is numeric, use '.dupdiff' instead of 'setdiff'
+        if (length(unique(sign(.SDcols))) > 1L) stopf(".SDcols is numeric but has both +ve and -ve indices")
+        if (any(idx <- abs(.SDcols)>ncol(x) | abs(.SDcols)<1L))
+          stopf(".SDcols is numeric but out of bounds [1, %d] at: %s", ncol(x), brackify(which(idx)))
+        ansvars = sdvars = if (negate_sdcols) .dupdiff(names_x[-.SDcols], bynames) else names_x[.SDcols]
+        ansvals = if (negate_sdcols) setdiff(seq_along(names(x)), c(.SDcols, which(names(x) %chin% bynames))) else .SDcols
+      } else {
+        if (!is.character(.SDcols)) stopf(".SDcols should be column numbers or names")
+        if (!all(idx <- .SDcols %chin% names_x))
+          stopf("Some items of .SDcols are not column names: %s", brackify(.SDcols[!idx]))
+        ansvars = sdvars = if (negate_sdcols) setdiff(names_x, c(.SDcols, bynames)) else .SDcols
+        # dups = FALSE here. DT[, .SD, .SDcols=c("x", "x")] again doesn't really help with which 'x' to keep (and if '-' which x to remove)
+        ansvals = chmatch(ansvars, names_x)
+      }
+    }
+    # fix for long standing FR/bug, #495 and #484
+    allcols = c(names_x, xdotprefix, names_i, idotprefix)
+    non_sdvars = setdiff(intersect(av, allcols), c(bynames, ansvars))
+
+    # added 'mget' - fix for #994
+    if (any(c("get", "mget") %chin% av)){
+      if (verbose)
+        catf("'(m)get' found in j. ansvars being set to all columns. Use .SDcols or a single j=eval(macro) instead. Both will detect the columns used which is important for efficiency.\nOld ansvars: %s \n", brackify(ansvars))
+        # get('varname') is too difficult to detect which columns are used in general
+        # eval(macro) column names are detected via the  if jsub[[1]]==eval switch earlier above.
+
+      # Do not include z in .SD when dt[, z := {.SD; get("x")}, .SDcols = "y"] (#2326, #2338)
+      if (jsub %iscall% ":=" && is.symbol(jsub[[2L]])) {
+        jsub_lhs_symbol = as.character(jsub[[2L]])
+        if (jsub_lhs_symbol %chin% non_sdvars) {
+          sdvars = setdiff(sdvars, jsub_lhs_symbol)
         }
-        len__ = uniqlengths(f__, xnrow)
-        # TO DO: combine uniqlist and uniquelengths into one call.  Or, just set len__ to NULL when dogroups infers that.
-        if (verbose) { cat(timetaken(last.started.at),"\n"); flush.console() }
+      }
+
+      if (missing_SDcols) {
+        ansvars = setdiff(allcols, bynames) # fix for bug #34
+      } else {
+        # fixes #4089 - if .SDcols was already evaluated, we do not want the order of the columns to change.
+        ansvars = union(ansvars, setdiff(setdiff(allcols, ansvars), bynames))
+      }
+      non_sdvars = setdiff(ansvars, sdvars)
+      ansvals = chmatch(ansvars, names_x)
+      if (verbose) catf("New ansvars: %s \n", brackify(ansvars))
+    } else if (length(non_sdvars)) {
+      # we've a situation like DT[, c(sum(V1), lapply(.SD, mean)), by=., .SDcols=...] or
+      # DT[, lapply(.SD, function(x) x *v1), by=, .SDcols=...] etc.,
+      ansvars = union(ansvars, non_sdvars)
+      ansvals = chmatch(ansvars, names_x)
+    }
+    # .SDcols might include grouping columns if users wants that, but normally we expect user not to include them in .SDcols
+  } else {
+    if (!missing_SDcols) warningf("This j doesn't use .SD but .SDcols has been supplied. Ignoring .SDcols. See ?data.table.")
+    allcols = c(names_x, xdotprefix, names_i, idotprefix)
+    ansvars = sdvars = setdiff(intersect(av, allcols), bynames)
+    if (verbose) catf("Detected that j uses these columns: %s\n",if (!length(ansvars)) "<none>" else brackify(ansvars))
+    # using a few named columns will be faster
+    # Consider:   DT[,max(diff(date)),by=list(month=month(date))]
+    # and:        DT[,lapply(.SD,sum),by=month(date)]
+    # We don't want date in .SD in the latter, but we do in the former; hence the union() above.
+    ansvals = chmatch(ansvars, names_x)
+  }
+  # if (!length(ansvars)) Leave ansvars empty. Important for test 607.
+  q$av = av
+  q$use.I = use.I
+  q$ansvars = ansvars
+  q$ansvals = ansvals
+  q$sdvars = sdvars
+  q$non_sdvars = non_sdvars
+  invisible()
+}
+class(.analyze_sd) = "dt_query_helper"
+
+# plan := and let():
+#   * the target columns (q$lhs, q$cols, q$newnames) and the RHS (q$jsub)
+#   * print suppression of the result (q$suppPrint)
+#   * over-allocate x when columns are added
+#   * .ROW := NULL and := on no rows return via the early return protocol
+.plan_assign = function(q) {
+  x = q$x
+  x_sub = q$x_sub
+  names_x = q$names_x
+  callenv = q$callenv
+  verbose = q$verbose
+  jsub = q$jsub
+  av = q$av
+  root = q$root
+  sdvars = q$sdvars
+  irows = q$irows
+  missingby = q$missingby
+  cols = q$cols
+  m = q$m
+  lhs = NULL
+  newnames = NULL
+  suppPrint = identity
+  if (length(av) && av[1L] == ":=") {
+    if (.Call(C_islocked, x)) stopf(".SD is locked. Using := in .SD's j is reserved for possible future use; a tortuously flexible way to modify by group. Use := in j directly to modify by group by reference.")
+    suppPrint = .suppPrint
+    # Suppress print when returns ok not on error, bug #2376. Thanks to: http://stackoverflow.com/a/13606880/403310
+    # All appropriate returns following this point are wrapped; i.e. return(suppPrint(x)).
+
+    if (is.null(names(jsub))) {
+      # regular LHS:=RHS usage, or `:=`(...) with no named arguments (an error)
+      # `:=`(LHS,RHS) is valid though, but more because can't see how to detect that, than desire
+      this_call = if (root == "let") "let" else "`:=`"
+      .check_nested_walrus(jsub, 2:length(jsub), this_call)
+      if (length(jsub) != 3L)
+        stopf("In %s(col1=val1, col2=val2, ...) form, all arguments must be named.", this_call)
+      lhs = jsub[[2L]]
+      jsub = jsub[[3L]]
+      if (is.name(lhs)) {
+        lhs = as.character(lhs)
+      } else {
+        #6033 revdep. Slowly deprecate in 1.17.0. Caller has given us `dt[, substitute(names(.SD))]` which means
+        # jsub is actually substitute(names(.SD)) instead of just names(.SD)
+        if (lhs %iscall% 'substitute')
+          lhs = eval(lhs, callenv, callenv)
+
+        # lhs is e.g. (MyVar) or get("MyVar") or names(.SD) || setdiff(names(.SD), cols)
+        lhs = eval(lhs, list(.SD = setNames(logical(length(sdvars)), sdvars)), callenv)
       }
     } else {
-      f__=NULL
-      len__=0L
-      bysameorder=TRUE   # for test 724
+      # `:=`(c2=1L,c3=2L,...)
+      lhs = names(jsub)[-1L]
+      if (!all(named_idx <- nzchar(lhs))) {
+        # friendly error for common case: trailing terminal comma
+        n_lhs = length(lhs)
+        this_call = if (root == "let") "let" else "`:=`"
+        .check_nested_walrus(jsub, which(!named_idx)+1L, this_call)
+        if (!named_idx[n_lhs] && all(named_idx[-n_lhs])) {
+          stopf("In %s(col1=val1, col2=val2, ...) form, all arguments must be named, but the last argument has no name. Did you forget a trailing comma?", this_call)
+        } else {
+          stopf("In %s(col1=val1, col2=val2, ...) form, all arguments must be named, but these arguments lack names: %s.", this_call, brackify(which(!named_idx)))
+        }
+      }
+      names(jsub)=""
+      jsub[[1L]]=as.name("list")
     }
-    # TO DO: allow secondary keys to be stored, then we see if our by matches one, if so use it, and no need to sort again. TO DO: document multiple keys.
+
+    # Check for .ROW := NULL pattern (delete rows by reference)
+    if (identical(lhs, ".ROW") || identical(lhs, quote(.ROW))) {
+      if (!is.null(jsub) && !identical(jsub, quote(NULL)))
+        stopf(".ROW can only be used with := NULL to delete rows")
+      if (is.null(irows))
+        stopf(".ROW := NULL requires i= condition to specify rows to delete")
+      if (!missingby)
+        stopf(".ROW := NULL does not support 'by' or 'keyby'. To delete rows using by grouping, first compute the row indices (e.g. rows = DT[, .I[cond], by=grp]$V1) and then delete them DT[rows, .ROW := NULL].")
+      .Call(CdeleteRows, x, irows)
+      return(.done(suppPrint(x)))
+    }
+    av = all.vars(jsub,TRUE)
+    if (!is.atomic(lhs)) stopf("LHS of := must be a symbol, or an atomic vector (column names or positions).")
+    if (is.character(lhs)) {
+      m = chmatch(lhs, names_x)
+    } else if (is.numeric(lhs)) {
+      m = as.integer(lhs)
+      if (any(m<1L | ncol(x)<m)) stopf("LHS of := appears to be column positions but are outside [1,ncol] range. New columns can only be added by name.")
+    } else
+      stopf("LHS of := isn't column names ('character') or positions ('integer' or 'numeric')")
+    ok<-selfrefok(x, verbose=FALSE)
+    if (!anyNA(m)) {
+      # updates by reference to existing columns, or deletions
+      cols = as.integer(m)
+      newnames=NULL
+      if (identical(irows, integer())) {
+        # Empty integer() means no rows e.g. logical i with only FALSE and NA
+        # got converted to empty integer() by the which() above
+        # Short circuit and do-nothing since columns already exist. If some don't
+        # exist then for consistency with cases where irows is non-empty, we need to create
+        # them of the right type and populate with NA.  Which will happen via the regular
+        # alternative branches below, to cover #759.
+        # We need this short circuit at all just for convenience. Otherwise users may need to
+        # fix errors in their RHS when called on empty edge cases, even when the result won't be
+        # used anyway (so it would be annoying to have to fix it.)
+        if (verbose) {
+          catf("No rows match i. No new columns to add so not evaluating RHS of :=\nAssigning to 0 row subset of %d rows\n", nrow(x))
+        }
+        .Call(Cassign, x, irows, NULL, NULL, NULL) # only purpose is to write 0 to .Last.updated
+        .global$print = address(x)
+        return(.done(x, visible=FALSE))
+      }
+    } else {
+      # Adding new column(s). Allocation for columns and recalculation of target cols moved after the jval = eval(jsub)
+      # in case of error or by-reference modifications to the DT
+      newnames=setdiff(lhs, names_x)
+      m[is.na(m)] = ncol(x)+seq_along(newnames)
+      cols = as.integer(m)
+      # don't pass verbose to selfrefok here -- only activated when
+      #   ok=-1 which will trigger setalloccol with verbose in the next branch
+      #   if a change in the number of columns is suspected
+      if (ok==0L)   # ok==0 so no warning when loaded from disk (-1) [-1 considered TRUE by R]
+        if (is.data.table(x)) warningf("A shallow copy of this data.table was taken so that := can add or remove %d columns by reference. At an earlier point, this data.table was copied by R (or was created manually using structure() or similar). Avoid names<- and attr<- which in R currently (and oddly) may copy the whole data.table. Use set* syntax instead to avoid copying: ?set, ?setnames and ?setattr. It's also not unusual for data.table-agnostic packages to produce tables affected by this issue. If this message doesn't help, please report your use case to the data.table issue tracker so the root cause can be fixed or this message improved.", length(newnames))
+    }
+    # ok <- selfrefok above called without verbose -- only activated when
+    #   ok=-1 which will trigger setalloccol with verbose in the next
+    #   branch, which again calls _selfrefok and returns the message then
+    # !is.data.table for DF |> DT(,:=) tests 2212.16-19 (#5113) where a shallow copy is routine for data.frame
+    if (
+      (
+        !is.null(newnames) || # adding new columns
+        is.null(jsub) || (jsub %iscall% "list" && any(vapply_1b(jsub[-1], is.null))) # removing columns
+      ) && (
+        (ok<1L) || # unsafe to resize
+        (truelength(x) < ncol(x)+length(newnames)) # not enough space for new columns
+      )
+    ) {
+      DT = x  # in case getOption contains "ncol(DT)" as it used to.  TODO: warn and then remove
+      n = length(newnames) + eval(getOption("datatable.alloccol"))  # TODO: warn about expressions and then drop the eval()
+      # i.e. reallocate at the size as if the new columns were added followed by setalloccol().
+      name = x_sub
+      if (is.name(name) && ok && verbose) { # && NAMED(x)>0 (TO DO)    # ok here includes -1 (loaded from disk)
+        catf("Growing vector of column pointers from truelength %d to %d. A shallow copy has been taken, see ?setalloccol. Only a potential issue if two variables point to the same data (we can't yet detect that well) and if not you can safely ignore this. To avoid this message you could setalloccol() first, deep copy first using copy(), wrap with suppressWarnings() or increase the 'datatable.alloccol' option.\n", truelength(x), n)
+        # #1729 -- copying to the wrong environment here can cause some confusion
+        if (ok == -1L) catf("Note that the shallow copy will assign to the environment from which := was called. That means for example that if := was called within a function, the original table may be unaffected.\n")
+
+        # Verbosity should not issue warnings, so cat rather than warning.
+        # TO DO: Add option 'datatable.pedantic' to turn on warnings like this.
+
+        # TO DO ... comments moved up from C ...
+        # Note that the NAMED(dt)>1 doesn't work because .Call
+        # always sets to 2 (see R-ints), it seems. Work around
+        # may be possible but not yet working. When the NAMED test works, we can drop allocwarn argument too
+        # because that's just passed in as FALSE from [<- where we know `*tmp*` isn't really NAMED=2.
+        # Note also that this growing will happen for missing columns assigned NULL, too. But so rare, we
+        # don't mind.
+      }
+      setalloccol(x, n, verbose=verbose)   # always assigns to calling scope; i.e. this scope
+      q$x = x  # ... i.e. this helper, so pass x on via q
+      if (is.name(name)) {
+        assign(as.character(name), x, callenv, inherits=TRUE)
+      } else if (.is_simple_extraction(name)) {
+        .reassign_extracted_table(name, x, callenv)
+      } # TO DO: else if env$<- or list$<-
+    }
   }
+  q$lhs = lhs
+  q$newnames = newnames
+  q$cols = cols
+  q$m = m
+  q$jsub = jsub
+  q$av = av
+  q$suppPrint = suppPrint
+  invisible()
+}
+class(.plan_assign) = "dt_query_helper"
+
+# map the columns j needs (q$ansvars) to columns of x and i:
+#   * q$xcols and, in a join, q$icols, with their positions in the result (q$xcolsAns, q$icolsAns)
+#   * x. and i. prefixes select the column of x or i explicitly (q$xdotcols)
+.resolve_ansvals = function(q) {
+  i = q$i
+  names_i = q$names_i
+  names_x = q$names_x
+  ansvars = q$ansvars
+  ansvals = q$ansvals
+  leftcols = q$leftcols
+  rightcols = q$rightcols
+  missingby = q$missingby
+  xdotprefix = q$xdotprefix
+  xdotcols = q$xdotcols
+  w = ansvals
+  if (length(rightcols) && missingby) {
+    w[ w %in% rightcols ] = NA
+  }
+  # patch for #1615. Allow 'x.' syntax. Only useful during join op when x's join col needs to be used.
+  # Note that I specifically have not implemented x[y, aa, on=c(aa="bb")] to refer to x's join column
+  # as well because x[i, col] == x[i][, col] will not be TRUE anymore..
+  if ( any(xdotprefixvals <- ansvars %chin% xdotprefix)) {
+    w[xdotprefixvals] = chmatch(ansvars[xdotprefixvals], xdotprefix)
+    xdotcols = TRUE
+  }
+  if (!any(wna <- is.na(w))) {
+    xcols = w
+    xcolsAns = seq_along(ansvars)
+    icols = icolsAns = integer()
+  } else {
+    if (!length(leftcols)) internal_error("column(s) not found: %s", brackify(ansvars[wna])) # nocov
+    xcols = w[!wna]
+    xcolsAns = which(!wna)
+    map = c(seq_along(i), leftcols)   # this map is to handle dups in leftcols, #3635
+    names(map) = c(names_i, names_x[rightcols])
+    w2 = map[ansvars[wna]]
+    if (any(w2na <- is.na(w2))) {
+      ivars = paste0("i.", names_i)   # ivars is only used in this branch
+      ivars[leftcols] = names_i[leftcols]
+      w2[w2na] = chmatch(ansvars[wna][w2na], ivars)
+      if (any(w2na <- is.na(w2))) {
+        ivars[leftcols] = paste0("i.",ivars[leftcols])
+        w2[w2na] = chmatch(ansvars[wna][w2na], ivars)
+        if (any(w2na <- is.na(w2))) internal_error("column(s) not found: %s", paste(ansvars[wna][w2na],sep=", ")) # nocov
+      }
+    }
+    icols = w2
+    icolsAns = which(wna)
+  }
+  q$xcols = xcols
+  q$xcolsAns = xcolsAns
+  q$icols = icols
+  q$icolsAns = icolsAns
+  q$xdotcols = xdotcols
+  invisible()
+}
+class(.resolve_ansvals) = "dt_query_helper"
+
+# no j, select all columns:
+#   * DT[i] returns via the early return protocol
+#   * X[Y] sets up the columns of x and i (prefixed i. where names clash)
+.select_all = function(q) {
+  x = q$x
+  i = q$i
+  names_x = q$names_x
+  names_i = q$names_i
+  irows = q$irows
+  leftcols = q$leftcols
+  rightcols = q$rightcols
+  # missingby was already checked above before dealing with i
+  if (!length(x)) return(.done(null.data.table()))
+  if (!length(leftcols)) {
+    # basic x[i] subset, #2951
+    if (is.null(irows)) return(.done(shallow(x)))   # e.g. DT[TRUE] (#3214); otherwise CsubsetDT would materialize a deep copy
+    else                return(.done(.Call(CsubsetDT, x, irows, seq_along(x))))
+  } else {
+    jisvars = names_i[-leftcols]
+    tt = jisvars %chin% names_x
+    if (length(tt)) jisvars[tt] = paste0("i.",jisvars[tt])
+    if (length(duprightcols <- rightcols[duplicated(rightcols)])) {
+      nx = c(names_x, names_x[duprightcols])
+      ansrightcols = chmatchdup(names_x[rightcols], nx) # indices into result namespace nx, #7641
+      nx = make.unique(nx)
+    } else {
+      nx = names_x
+      ansrightcols = rightcols
+    }
+    ansvars = make.unique(c(nx, jisvars))
+    icols = c(leftcols, seq_along(i)[-leftcols])
+    icolsAns = c(ansrightcols, seq.int(length(nx)+1L, length.out=ncol(i)-length(unique(leftcols))))
+    xcols = xcolsAns = seq_along(x)[-rightcols]
+  }
+  ansvals = chmatch(ansvars, nx)
+  q$ansvars = ansvars
+  q$ansvals = ansvals
+  q$icols = icols
+  q$icolsAns = icolsAns
+  q$xcols = xcols
+  q$xcolsAns = xcolsAns
+  invisible()
+}
+class(.select_all) = "dt_query_helper"
+
+# the j stage of [.data.table:
+#   * with=FALSE: select columns
+#   * analyze by=
+#   * find the columns j uses
+#   * plan :=
+#   * map the columns to x and i
+.analyze_j = function(q) {
+  if (is.data.frame(q$i)) {
+    q$idotprefix = paste0("i.", q$names_i)
+    q$xdotprefix = paste0("x.", q$names_x)
+  } else {
+    q$idotprefix = q$xdotprefix = character(0L)
+  }
+
+  # j was substituted before dealing with i so that := can set allow.cartesian=FALSE (#800) (used above in i logic)
+  if (is.null(q$jsub)) return(.done(NULL))
+
+  if (!q$with) {
+    if (.is_done(r <- .select_with_false(q))) return(r)
+  } else {   # with=TRUE and byjoin could be TRUE
+    if (q$byjoin || !q$missingby) .analyze_by(q)  # otherwise there is nothing to do: bynames and allbyvars stay NULL
+
+    jsub_names = .j_names(q$jsub)
+    q$jsub = jsub_names$jsub
+    q$jvnames = jsub_names$jvnames
+    .analyze_sd(q)
+
+    if (.is_done(r <- .plan_assign(q))) return(r)
+  }
+
+  if (length(q$ansvars)) .resolve_ansvals(q)
+  invisible()
+}
+class(.analyze_j) = "dt_query_helper"
+
+# evaluate j without grouping:
+#   * the subset of x (and i) j needs becomes .SD
+#   * evaluate j once
+#   * copy the result if it shares memory with x
+#   * := assigns by reference
+.eval_ungrouped = function(q, SDenv) {
+  x = q$x
+  x_sub = q$x_sub
+  i = q$i
+  names_x = q$names_x
+  names_i = q$names_i
+  callenv = q$callenv
+  jsub = q$jsub
+  with = q$with
+  missing_j = q$missing_j
+  missingby = q$missingby
+  bynull = q$bynull
+  missing_on = q$missing_on
+  irows = q$irows
+  roll = q$roll
+  leftcols = q$leftcols
+  rightcols = q$rightcols
+  indices__ = q$indices__
+  len__ = q$len__
+  ansvars = q$ansvars
+  sdvars = q$sdvars
+  non_sdvars = q$non_sdvars
+  use.I = q$use.I
+  xcols = q$xcols
+  xcolsAns = q$xcolsAns
+  icols = q$icols
+  icolsAns = q$icolsAns
+  jvnames = q$jvnames
+  lhs = q$lhs
+  cols = q$cols
+  m = q$m
+  newnames = q$newnames
+  suppPrint = q$suppPrint
+  # No grouping: 'by' = missing | NULL | character() | "" | list()
+  # Considered passing a one-group to dogroups but it doesn't do the recycling of i within group, that's done here
+  if (length(ansvars)) {
+    if (!(length(i) && length(icols))) {
+      # new in v1.12.0 to redirect to CsubsetDT in this case
+      if (!identical(xcolsAns, seq_along(xcolsAns)) || length(xcols)!=length(xcolsAns) || length(ansvars)!=length(xcolsAns)) {
+        internal_error("xcolAns does not pass checks: %d/%d/%d/%s", length(xcolsAns), length(ansvars), length(xcols), brackify(xcolsAns))   # nocov
+      }
+      # Retained from old R way below (test 1542.01 checks shallow at this point)
+      # ' Temp fix for #921 - skip COPY until after evaluating 'jval' (scroll down).
+      # ' Unless 'with=FALSE' - can not be expressions but just column names.
+      ans = if (with && is.null(irows)) shallow(x, xcols) else .Call(CsubsetDT, x, irows, xcols)
+      setattr(ans, "names", ansvars)
+    } else {
+      # length(i) && length(icols)
+      if (is.null(irows)) {
+        internal_error("irows is NULL when making join result at R level. Should no longer happen now we use CsubsetDT earlier.")  # nocov
+        # TODO: Make subsetDT do a shallow copy when irows is NULL (it currently copies). Then copy only when user uses := or set* on the result
+        # by using NAMED/REFCNT on columns, with warning if they copy. Since then, even foo = DT$b would cause the next set or := to copy that
+        # column (so the warning is needed). To tackle that, we could have our own DT.NAMED attribute, perhaps.
+        # Or keep the rule that [.data.table always returns new memory, and create view() or view= as well, maybe cleaner.
+      }
+      ans = vector("list", length(ansvars))
+      ii = rep.int(indices__, len__) # following #1991 fix
+      # TODO: if (allLen1 && allGrp1 && (!is.null(nomatch) || !any(f__==0L))) then ii will be 1:nrow(i)  [nomatch=NULL should drop rows in i that have no match]
+      #       But rather than that complex logic here at R level to catch that and do a shallow copy for efficiency, just do the check inside CsubsetDT
+      #       to see if it passed 1:nrow(x) and then CsubsetDT should do the shallow copy safely and centrally.
+      #       That R level branch was taken out in PR #3213
+      ans[icolsAns] = .Call(CsubsetDT, i, ii,    icols)
+      ans[xcolsAns] = .Call(CsubsetDT, x, irows, xcols)
+      setattr(ans, "names", ansvars)
+      # NB: could be NULL
+      setattr(ans, "sorted", .join_result_key(x, i, ans, if (!missing_on) names(q$on), ansvars, leftcols, rightcols, names_i, irows, roll))
+      setattr(ans, "class", class(x))  # retain class that inherits from data.table, #64
+      setattr(ans, "row.names", .set_row_names(length(ans[[1L]])))
+      setalloccol(ans)
+    }
+    if (!with || missing_j) return(ans)
+    if (!is.data.table(ans)) setattr(ans, "class", c("data.table","data.frame"))  # DF |> DT(,.SD[...]) .SD should be data.table, test 2212.013
+    SDenv$.SDall = ans
+    SDenv$.SD = if (length(non_sdvars)) shallow(SDenv$.SDall, sdvars) else SDenv$.SDall
+    SDenv$.N = nrow(ans)
+
+  } else {
+    SDenv$.SDall = SDenv$.SD = null.data.table()   # no columns used by j so .SD can be empty. Only needs to exist so that we can rely on it being there when locking it below for example. If .SD were used by j, of course then xvars would be the columns and we wouldn't be in this leaf.
+    SDenv$.N = if (is.null(irows)) nrow(x) else if(!length(irows) || identical(max(irows), 0L)) 0L else length(irows)
+    # Fix for #963.
+    # When irows is integer(0L), length(irows) = 0 will result in 0 (as expected).
+    # Binary search can return all 0 irows when none of the input matches. Instead of doing all(irows==0L) (previous method), which has to allocate a logical vector the size of irows, we can make use of 'max'. If max is 0, we return 0. The condition where only some irows > 0 won't occur.
+  }
+  # Temp fix for #921. Allocate `.I` only if j-expression uses it.
+  SDenv$.I = if (!missing_j && use.I) seq_len(SDenv$.N) else 0L
+  SDenv$.GRP = 1L
+  SDenv$.NGRP = 1L
+  .Call(C_lock, SDenv$.SD) # used to stop := modifying .SD via j=f(.SD), bug#1727. The more common case of j=.SD[,subcol:=1] was already caught when jsub is inspected for :=.
+  .Call(C_lock, SDenv$.SDall)
+  for (b in c(".SD", ".SDall", ".N", ".I", ".GRP", ".NGRP")) lockBinding(b, SDenv)
+  for (ii in ansvars) assign(ii, .subset2(SDenv$.SDall, ii), SDenv)
+  # Since .SD is inside SDenv, alongside its columns as variables, R finds .SD symbol more quickly, if used.
+  # There isn't a copy of the columns here, the xvar symbols point to the SD columns (copy-on-write).
+
+  if (is.name(jsub) && is.null(lhs) && !exists(jsubChar<-as.character(jsub), SDenv, inherits=FALSE)) {
+    stopf("j (the 2nd argument inside [...]) is a single symbol but column name '%1$s' is not found. If you intended to select columns using a variable in calling scope, please try DT[, ..%1$s]. The .. prefix conveys one-level-up similar to a file system path.", jsubChar)
+  }
+
+  jval = eval(jsub, SDenv, callenv)
+  .Call(C_unlock, jval) # in case jval inherits .SD's lock, #1341 #2245. .Call directly (not via an R function like setattr or unlock) to avoid bumping jval's MAYBE_SHARED.
+
+  # copy 'jval' when required
+  # More speedup - only check + copy if irows is NULL
+  # Temp fix for #921 - check address and copy *after* evaluating 'jval'.  #75 also related.
+  if (is.null(irows)) {
+    if (!is.list(jval)) { # performance improvement when i-arg is S4, but not list, #1438, Thanks @DCEmilberg.
+      jcpy = address(jval) %in% vapply_1c(SDenv$.SD, address) # %chin% errors when RHS is list()
+      if (jcpy) jval = copy(jval)
+    } else if (address(jval) == address(SDenv$.SD)) {
+      jval = copy(jval)
+    } else {
+      sd_addresses = vapply_1c(SDenv, address)
+      jcpy = which(!vapply_1b(jval, is.null) & vapply_1c(jval, address) %chin% sd_addresses)
+      if (length(jcpy)) {
+        for (jidx in jcpy) jval[[jidx]] = copy(jval[[jidx]])
+      } else if (address(jval) %chin% sd_addresses) {
+        jval = copy(jval) # fix for #4877, includes fix for #1212
+      }
+    }
+  }
+
+  if (!is.null(lhs)) {
+    # hand jval over via q without keeping a reference here, so Cassign can plonk it (test 754.05)
+    #   setting the binding to NULL is cheaper than rm()
+    q$jval = jval
+    jval = NULL
+    return(suppPrint(.assign_ungrouped(q)))
+  }
+  if ((is.call(jsub) && !jsub %iscall% "get" && is.list(jval) && !is.object(jval)) || !missingby) {
+    # is.call: selecting from a list column should return list
+    # is.object: for test 168 and 168.1 (S4 object result from ggplot2::qplot). Just plain list results should result in data.table
+
+    # Fix for #813 and #758. Ex: DT[c(FALSE, FALSE), list(integer(0L), y)]
+    # where DT = data.table(x=1:2, y=3:4) should return an empty data.table!!
+    if (!is.null(irows) && `||`(
+        identical(irows, integer(0L)) && !bynull,
+        length(irows) && !anyNA(irows) && all(irows==0L) ## anyNA() because all() returns NA (not FALSE) when irows is all-NA. TODO: any way to not check all 'irows' values?
+        ))
+      jval = lapply(jval, `[`, 0L)
+    if (is.atomic(jval)) {
+      setattr(jval,"names",NULL)  # discard names of named vectors otherwise each cell in the column would have a name
+      jval = list(jval)
+    }
+    if (!is.null(jvnames) && any(nzchar(jvnames))) {
+      if (length(jvnames) > length(jval)) jvnames = jvnames[seq_along(jval)]  #4274
+      setattr(jval, 'names', jvnames[seq_along(jval)])  # e.g. jvnames=="N" for DT[,.N,]
+    }
+    jval = as.data.table.list(jval, .named=NULL)
+  }
+
+  if (is.data.table(jval)) {
+    # should set the parent class only when jval is a plain data.table #4324
+    if (identical(class(jval), c('data.table', 'data.frame')))
+      setattr(jval, 'class', class(x)) # fix for #64
+    # can jval be sorted by the same key as x? improved for #4498
+    shared_keys = .get_shared_keys(jsub, jvnames, sdvars, key(x))
+    if (is.null(irows) && !is.null(shared_keys)) {
+      if (!any(shared_keys %chin% duplicated_values(names(jval)))) setattr(jval, 'sorted', shared_keys)
+      # potentially inefficient backup -- check if jval is sorted by key(x)
+    } else if (haskey(x) && all(key(x) %chin% names(jval)) && is.sorted(jval, by=key(x))) {
+      if (!any(key(x) %chin% duplicated_values(names(jval)))) setattr(jval, 'sorted', key(x))
+    }
+    if (any(vapply_1b(jval, is.null))) internal_error("j has created a data.table result containing a NULL column") # nocov
+  }
+  return(jval)
+}
+class(.eval_ungrouped) = "dt_query_helper"
+
+# := without grouping, assign q$jval to x by reference:
+#   * re-match the target columns since j may have modified x (#6768)
+#   * over-allocate x when columns are deleted
+#   * jval is taken out of q, so Cassign can plonk it
+.assign_ungrouped = function(q) {
+  jval = q$jval
+  q$jval = NULL
+  x = q$x
+  x_sub = q$x_sub
+  names_x = q$names_x
+  callenv = q$callenv
+  irows = q$irows
+  lhs = q$lhs
+  m = q$m
+  cols = q$cols
+  newnames = q$newnames
+  # Re-matches characters names in the lhs after jval to account for jsub's that modify the columns of the data.table (#6768)
+  # Replaces numerical lhs with respective names_x
+  if(is.character(lhs)){
+    m = chmatch(lhs, names_x)
+    if(!anyNA(m)) {
+      # updates by reference to existing columns
+      cols = as.integer(m)
+      newnames = NULL
+    } else {
+      # Adding new column(s).
+      newnames = setdiff(lhs, names_x)
+      m[is.na(m)] = ncol(x) + seq_along(newnames)
+      cols = as.integer(m)
+    }
+  } else if (is.numeric(lhs)) {
+    lhs = names_x[m]
+  }
+  # cater for deleting columns by assigning NULL
+  if ((is.null(jval) || (is.list(jval) && any(vapply_1b(jval, is.null)))) && selfrefok(x, verbose=FALSE) < 1L) {
+    name = x_sub
+    setalloccol(x, verbose=FALSE)
+    if (is.name(name)) {
+      assign(as.character(name), x, callenv, inherits=TRUE)
+    }
+  }
+  # TODO?: use set() here now that it can add new columns. Then remove newnames and alloc logic above.
+  .Call(Cassign,x,irows,cols,newnames,jval)
+  x
+}
+class(.assign_ungrouped) = "dt_query_helper"
+
+# by=.EACHI, the groups are the rows of i:
+#   * q$byval = i, already in key order when the join columns lead the key of i
+#   * the columns of i j uses (q$jisvars, q$xjisvars) become .iSD and variables in SDenv
+.plan_eachi = function(q, SDenv) {
+  x = q$x
+  i = q$i
+  names_x = q$names_x
+  names_i = q$names_i
+  missing_on = q$missing_on
+  leftcols = q$leftcols
+  rightcols = q$rightcols
+  roll = q$roll
+  f__ = q$f__
+  av = q$av
+  # The groupings come instead from each row of the i data.table.
+  # Much faster for a few known groups vs a 'by' for all followed by a subset
+  if (!is.data.table(i)) stopf("logical error. i is not a data.table, but mult='all' and 'by'=.EACHI")
+  byval = i
+  bynames = if (missing_on) head(key(x),length(leftcols)) else names(q$on)
+  allbyvars = NULL
+  bysameorder = (haskey(i) && identical(leftcols, chmatch(head(key(i),length(leftcols)), names(i)))) || # leftcols leading subset of key(i); see #4917
+                (roll==FALSE && is.sorted(f__)) # roll==FALSE is fix for #1010
+  ##  'av' correct here ??  *** TO DO ***
+  xjisvars = intersect(av, names_x[rightcols])  # no "x." for xvars.
+  # if 'get' is in 'av' use all cols in 'i', fix for bug #34
+  # added 'mget' - fix for #994
+  jisvars = if (any(c("get", "mget") %chin% av)) names_i else intersect(gsub("^i[.]","", setdiff(av, xjisvars)), names_i)
+  # JIS (non join cols) but includes join columns too (as there are named in i)
+  if (length(jisvars)) {
+    tt = min(nrow(i),1L)  # min() is here for when nrow(i)==0
+    SDenv$.iSD = i[tt,jisvars,with=FALSE]
+    for (ii in jisvars) {
+      assign(ii, SDenv$.iSD[[ii]], SDenv)
+      assign(paste0("i.",ii), SDenv$.iSD[[ii]], SDenv)
+    }
+  }
+  q$byval = byval
+  q$bynames = bynames
+  q$allbyvars = allbyvars
+  q$bysameorder = bysameorder
+  q$xjisvars = xjisvars
+  q$jisvars = jisvars
+  invisible()
+}
+class(.plan_eachi) = "dt_query_helper"
+
+# by=, find the groups of q$byval:
+#   * their starts q$f__, lengths q$len__ and order q$o__ (empty when x is already grouped)
+#   * from the key or an index when by= matches it, otherwise forderv()
+#   * by= (not keyby=) puts them back in order of first appearance
+.plan_groups = function(q) {
+  x = q$x
+  verbose = q$verbose
+  missingby = q$missingby
+  keyby = q$keyby
+  byval = q$byval
+  byindex = q$byindex
+  bysameorder = q$bysameorder
+  orderedirows = q$orderedirows
+  xnrow = q$xnrow
+  o__ = q$o__
+  f__ = q$f__
+  len__ = q$len__
+  # Find the groups, using 'byval' ...
+  if (missingby) internal_error("by= is missing")   # nocov
+
+  if (length(byval) && length(byval[[1L]])) {
+    if (!bysameorder && isFALSE(byindex)) {
+      if (verbose) {last.started.at=proc.time();catf("Finding groups using forderv ... ");flush.console()}
+      o__ = forderv(byval, sort=keyby, retGrp=TRUE)
+      # The sort= argument is called sortGroups at C level. It's primarily for saving the sort of unique strings at
+      # C level for efficiency when by= not keyby=. Other types also retain appearance order, but at byte level to
+      # minimize data movement and benefit from skipping subgroups which happen to be grouped but not sorted. This byte
+      # appearance order is not the same as the order of group values within by= columns, so the 2nd forder below is
+      # still needed to get the group appearance order. Always passing sort=TRUE above won't change any result at all
+      # (tested and confirmed), it'll just make by= slower. It must be TRUE when keyby= though since the key is just
+      # marked afterwards.
+      # forderv() returns empty integer() if already ordered to save allocating 1:xnrow
+      bysameorder = orderedirows && !length(o__)
+      if (verbose) {
+        cat(timetaken(last.started.at),"\n")
+        last.started.at=proc.time()
+        catf("Finding group sizes from the positions (can be avoided to save RAM) ... ")
+        flush.console()  # for windows
+      }
+      f__ = attr(o__, "starts", exact=TRUE)
+      len__ = uniqlengths(f__, xnrow)
+      if (verbose) {cat(timetaken(last.started.at),"\n"); flush.console()}
+      if (!bysameorder && !keyby) {
+        # TO DO: lower this into forder.c
+        if (verbose) {last.started.at=proc.time();catf("Getting back original order ... ");flush.console()}
+        firstofeachgroup = o__[f__]
+        if (length(origorder <- forderv(firstofeachgroup))) {
+          f__ = f__[origorder]
+          len__ = len__[origorder]
+        }
+        if (verbose) {cat(timetaken(last.started.at),"\n"); flush.console()}
+      }
+      if (!orderedirows && !length(o__)) o__ = seq_len(xnrow)  # temp fix.  TODO: revisit orderedirows
+    } else {
+      if (verbose) last.started.at=proc.time();
+      if (bysameorder) {
+        if (verbose) {catf("Finding groups using uniqlist on key ... ");flush.console()}
+        f__ = uniqlist(byval)
+      } else {
+        if (!is.character(byindex) || length(byindex)!=1L) internal_error("byindex not the index name")  # nocov
+        if (verbose) {catf("Finding groups using uniqlist on index '%s' ... ", byindex);flush.console()}
+        o__ = getindex(x, byindex)
+        if (is.null(o__)) internal_error("byindex not found")  # nocov
+        f__ = uniqlist(byval, order=o__)
+      }
+      if (verbose) {
+        cat(timetaken(last.started.at),"\n")
+        last.started.at=proc.time()
+        catf("Finding group sizes from the positions (can be avoided to save RAM) ... ")
+        flush.console()  # for windows
+      }
+      len__ = uniqlengths(f__, xnrow)
+      # TO DO: combine uniqlist and uniquelengths into one call.  Or, just set len__ to NULL when dogroups infers that.
+      if (verbose) { cat(timetaken(last.started.at),"\n"); flush.console() }
+    }
+  } else {
+    f__=NULL
+    len__=0L
+    bysameorder=TRUE   # for test 724
+  }
+  # TO DO: allow secondary keys to be stored, then we see if our by matches one, if so use it, and no need to sort again. TO DO: document multiple keys.
+  q$o__ = o__
+  q$f__ = f__
+  q$len__ = len__
+  q$bysameorder = bysameorder
+  invisible()
+}
+class(.plan_groups) = "dt_query_helper"
+
+# fill SDenv for grouping: .SDall/.SD sized for the largest group, filled per group in C
+.fill_grouped_SDenv = function(q, SDenv) {
+  x = q$x
+  xcols = q$xcols
+  xcolsAns = q$xcolsAns
+  xdotcols = q$xdotcols
+  ansvars = q$ansvars
+  sdvars = q$sdvars
+  non_sdvars = q$non_sdvars
+  f__ = q$f__
+  len__ = q$len__
   if (length(xcols)) {
     #  TODO add: if (max(len__)==nrow) stopf("There is no need to deep copy x in this case")
     #  TODO move down to dogroup.c, too.
@@ -2028,19 +2315,49 @@ replace_dot_alias = function(e) {
     setattr(SDenv$.SD,"row.names",c(NA_integer_,0L))
   }
   # .set_row_names() basically other than not integer() for 0 length, otherwise dogroups has no [1] to modify to -.N
+  SDenv$.NGRP = length(f__)
   .Call(C_lock, SDenv$.SD)  # stops := modifying .SD via j=f(.SD), bug#1727. The more common case of j=.SD[,subcol:=1] was already caught when jsub is inspected for :=.
   .Call(C_lock, SDenv$.SDall)
-  lockBinding(".SD",SDenv)
-  lockBinding(".SDall",SDenv)
-  lockBinding(".N",SDenv)
-  lockBinding(".GRP",SDenv)
-  lockBinding(".iSD",SDenv)
+  for (b in c(".SD", ".SDall", ".N", ".GRP", ".iSD", ".NGRP")) lockBinding(b, SDenv)
+  invisible()
+}
+class(.fill_grouped_SDenv) = "dt_query_helper"
 
-  SDenv$.NGRP = length(f__)
-  lockBinding(".NGRP", SDenv)
-
+# evaluate j for each group:
+#   * GForce: gforce(), one call for all groups
+#   * otherwise dogroups() in C
+#   * sets q$GForce, q$jsub, q$jvnames and the grouping state for .finalize_grouped()
+.eval_grouped = function(q, SDenv) {
+  x = q$x
+  i = q$i
+  names_x = q$names_x
+  names_i = q$names_i
+  callenv = q$callenv
+  verbose = q$verbose
+  showProgress = q$showProgress
+  byjoin = q$byjoin
+  missing_on = q$missing_on
+  xo = q$xo
+  leftcols = q$leftcols
+  jisvars = q$jisvars
+  xjisvars = q$xjisvars
+  byval = q$byval
+  irows = q$irows
+  o__ = q$o__
+  f__ = q$f__
+  len__ = q$len__
+  jsub = q$jsub
+  jvnames = q$jvnames
+  sdvars = q$sdvars
+  ansvars = q$ansvars
+  use.I = q$use.I
+  xcols = q$xcols
+  lhs = q$lhs
+  cols = q$cols
+  newnames = q$newnames
+  g = NULL
   # Determine GForce-optimized query
-  gforce_result = .attempt_optimize(jsub, jvnames, sdvars, SDenv, verbose, i, byjoin, f__, ansvars, use.I, lhs, names_x, parent.frame())
+  gforce_result = .attempt_optimize(jsub, jvnames, sdvars, SDenv, verbose, i, byjoin, f__, ansvars, use.I, lhs, names_x, callenv)
   GForce = gforce_result$GForce
   jsub = gforce_result$jsub
   jvnames = gforce_result$jvnames
@@ -2050,7 +2367,7 @@ replace_dot_alias = function(e) {
     jiscols = chmatch(jisvars, names_i)  # integer() if there are no jisvars (usually there aren't, advanced feature)
     xjiscols = chmatch(xjisvars, names_x)
     SDenv$.xSD = .Call(CcopyAsGrowable, x[min(nrow(i), 1L), xjisvars, with=FALSE])
-    if (!missing(on)) o__ = xo else o__ = integer(0L)
+    if (!missing_on) o__ = xo else o__ = integer(0L)
   } else {
     groups = byval
     grpcols = seq_along(byval)
@@ -2076,7 +2393,7 @@ replace_dot_alias = function(e) {
     if (!length(ansvars) && !use.I) { # j is only .N (see .optimize_gforce), so gforce() isn't needed
       ans = list(len__)
     } else {
-      thisEnv = new.env()  # not parent=parent.frame() so that gsum is found
+      thisEnv = new.env()  # not parent=callenv so that gsum is found
       for (ii in ansvars) assign(ii, .subset2(x, ii), thisEnv)
       assign(".N", len__, thisEnv) # For #334
       # fix for #1683
@@ -2086,29 +2403,13 @@ replace_dot_alias = function(e) {
     gi = if (length(o__)) o__[f__] else f__
     g = lapply(grpcols, function(i) .Call(CsubsetVector, groups[[i]], gi)) # use CsubsetVector instead of [ to preserve attributes #5567
 
-    # returns all rows instead of one per group
-    nrow_funs = c("gshift")
-    .is_nrows = function(q) {
-      if (!is.call(q)) return(FALSE)
-      if (q[[1L]] == "list") {
-        any(vapply(q, .is_nrows, FALSE))
-      } else {
-        q[[1L]] %chin% nrow_funs
-      }
-    }
-
     # adding ghead/gtail(n) support for n > 1 #5060 #523
     q3 = 0L
     if (!is.symbol(jsub)) {
-      headTail_arg = function(q) {
-        if (length(q)==3L && length(q3 <- q[[3L]])==1L && is.numeric(q3) &&
-         (q[[1L]]) %chin% c("ghead", "gtail") && q3!=1L) q3
-        else 0L
-      }
       if (jsub %iscall% "list"){
-        q3 = max(sapply(jsub, headTail_arg))
+        q3 = max(sapply(jsub, .headTail_arg))
       } else if (length(jsub)==3L) {
-        q3 = headTail_arg(jsub)
+        q3 = .headTail_arg(jsub)
       }
     }
     if (q3 > 0L) {
@@ -2117,66 +2418,66 @@ replace_dot_alias = function(e) {
     } else if (.is_nrows(jsub)) {
       g = lapply(g, rep.int, times=len__)
       # unpack list of lists for nrows functions
-      zip_items = function(ll) do.call(mapply, c(list(FUN = c), ll, SIMPLIFY=FALSE, USE.NAMES=FALSE))
       if (all(vapply_1b(ans, is.list))) {
-        ans = lapply(ans, zip_items)
+        ans = lapply(ans, .zip_items)
       }
     }
     ans = c(g, ans)
   } else {
-    ans = .Call(Cdogroups, x, xcols, groups, grpcols, jiscols, xjiscols, grporder, o__, f__, len__, jsub, SDenv, cols, newnames, !missing(on), verbose, as.integer(showProgress))
+    ans = .Call(Cdogroups, x, xcols, groups, grpcols, jiscols, xjiscols, grporder, o__, f__, len__, jsub, SDenv, cols, newnames, !missing_on, verbose, as.integer(showProgress))
   }
-  # unlock any locked data.table components of the answer, #4159
-  # MAX_DEPTH prevents possible infinite recursion from truly recursive object, #4173
-  #   TODO: is there an efficient way to get around this MAX_DEPTH limit?
-  MAX_DEPTH = 5L
-  runlock = function(x, current_depth = 1L) {
-    if (is.list(x) && current_depth <= MAX_DEPTH) {  # is.list() used to be is.recursive(), #4814
-      if (inherits(x, 'data.table')) .Call(C_unlock, x)
-      else return(lapply(x, runlock, current_depth = current_depth + 1L))
-    }
-    invisible()
-  }
-  runlock(ans)
+  .runlock(ans)
   if (verbose) {cat(timetaken(last.started.at),"\n"); flush.console()}
-  # TO DO: xrows would be a better name for irows: irows means the rows of x that i joins to
-  # Grouping by i: icols the joins columns (might not need), isdcols (the non join i and used by j), all __ are length x
-  # Grouping by by: i is by val, icols NULL, o__ may be subset of x, f__ points to o__ (or x if !length o__)
-  # TO DO: setkey could mark the key whether it is unique or not.
+  q$GForce = GForce
+  q$jsub = jsub
+  q$jvnames = jvnames
+  q$groups = groups
+  q$grpcols = grpcols
+  q$g = g
+  q$o__ = o__
+  q$f__ = f__
+  q$len__ = len__
+  q$cols = cols
+  ans
+}
+class(.eval_grouped) = "dt_query_helper"
+
+# finalize a grouped query:
+#   * :=: assign GForce results, update the keys and indices of x
+#   * otherwise name the columns of the result and key it when the groups are sorted
+.finalize_grouped = function(q, ans) {
+  x = q$x
+  names_x = q$names_x
+  verbose = q$verbose
+  irows = q$irows
+  keyby = q$keyby
+  byjoin = q$byjoin
+  byval = q$byval
+  bysub = q$bysub
+  bysubl = q$bysubl
+  bynames = q$bynames
+  allbyvars = q$allbyvars
+  bysameorder = q$bysameorder
+  groups = q$groups
+  grpcols = q$grpcols
+  g = q$g
+  o__ = q$o__
+  f__ = q$f__
+  len__ = q$len__
+  GForce = q$GForce
+  jsub = q$jsub
+  jvnames = q$jvnames
+  lhs = q$lhs
+  cols = q$cols
+  newnames = q$newnames
+  suppPrint = q$suppPrint
   if (!is.null(lhs)) {
     if (GForce) { # GForce should work with := #1414
-      vlen = length(ans[[1L]])
-      # replicate vals if GForce returns 1 value per group
-      jvals = if (vlen==length(len__)) lapply(tail(ans, -length(g)), rep, times=len__) else tail(ans, -length(g))  # see comment in #4245 for why rep instead of rep.int
-      jrows = vecseq(f__,len__,NULL)
-      if (length(o__)) jrows = o__[jrows]
-      if (length(irows)) jrows = irows[jrows]
-      if (length(jvals)==1L) jvals = jvals[[1L]]  # unwrap single column jvals for assign
-      if (.is_nrows(jsub)) { # 5403 unwrap multicolumn jvals for gfunctions that can return lists
-        jvals = if (length(jvals) != length(lhs)) split(unlist(jvals), rep(seq_along(jvals[[1L]]), length(jvals))) else lapply(jvals, unlist)
-      }
-      .Call(Cassign, x, jrows, lhs, newnames, jvals)
+      jvals = .gforce_assign_values(ans, length(g), len__, jsub, lhs)
+      .Call(Cassign, x, .group_rows(f__, len__, o__, irows), lhs, newnames, jvals)
     }
-    if (any(names_x[cols] %chin% key(x)))
-      setkey(x,NULL)
-    # fixes #1479. Take care of secondary indices, TODO: cleaner way of doing this
-    attrs = attr(x, 'index', exact=TRUE)
-    skeys = names(attributes(attrs))
-    if (!is.null(skeys)) {
-      hits  = unlist(lapply(paste0("__", names_x[cols]), grep, skeys, fixed=TRUE))
-      hits  = skeys[unique(hits)]
-      for (i in seq_along(hits)) setattr(attrs, hits[i], NULL) # does by reference
-    }
-    if (keyby) {
-      cnames = as.character(bysubl)[-1L]
-      cnames = gsub('^`|`$', '', cnames)  # the wrapping backticks that were added above can be removed now, #3378
-      if (all(cnames %chin% names_x)) {
-        if (verbose) {last.started.at=proc.time();catf("setkey() after the := with keyby= ... ");flush.console()}
-        setkeyv(x,cnames)  # TO DO: setkey before grouping to get memcpy benefit.
-        if (verbose) {cat(timetaken(last.started.at),"\n"); flush.console()}
-      }
-      else warningf("The setkey() normally performed by keyby= has been skipped (as if by= was used) because := is being used together with keyby= but the keyby= contains some expressions. To avoid this warning, use by= instead, or provide existing column names to keyby=.\n")
-    }
+    .drop_stale_key_index(x, names_x[cols])
+    if (keyby) .setkey_after_assign(x, bysubl, names_x, verbose)
     return(suppPrint(x))
   }
   if (is.null(ans)) {
@@ -2186,20 +2487,7 @@ replace_dot_alias = function(e) {
   }
   setattr(ans,"row.names",.set_row_names(length(ans[[1L]])))
   setattr(ans,"class",class(x)) # fix for #64
-  if (is.null(names(ans))) {
-    # Efficiency gain of dropping names has been successful. Ordinarily this will run.
-    if (is.null(jvnames)) jvnames = character(length(ans)-length(bynames))
-    if (length(bynames)+length(jvnames)!=length(ans))
-      internal_error("jvnames is length %d but ans is %d and bynames is %d", length(jvnames), length(ans), length(bynames)) # nocov
-    ww = which(!nzchar(jvnames))
-    if (any(ww)) jvnames[ww] = paste0("V",ww)
-    setattr(ans, "names", c(bynames, jvnames))
-  } else {
-    nonbynames = names(ans)[-seq_along(bynames)] #related to 2311. make naming of empty columns names more consistent
-    ww = which(!nzchar(nonbynames))
-    if (length(ww)) nonbynames[ww] = paste0("V", ww)
-    setattr(ans, "names", c(bynames, nonbynames))   # TO DO: reinvestigate bynames flowing from dogroups here and simplify
-  }
+  .grouped_make_names(ans, bynames, jvnames)
   if (byjoin && keyby && !bysameorder) {
     if (verbose) {last.started.at=proc.time();catf("setkey() afterwards for keyby=.EACHI ... ");flush.console()}
     setkeyv(ans,names(ans)[seq_along(byval)])
@@ -2210,6 +2498,385 @@ replace_dot_alias = function(e) {
   }
   setalloccol(ans)   # TODO: overallocate in dogroups in the first place and remove this line
 }
+class(.finalize_grouped) = "dt_query_helper"
+
+# rows of x covered by the groups: f__/len__ index o__ if x was reordered for grouping, and irows if i subset x
+.group_rows = function(f__, len__, o__, irows) {
+  rows = vecseq(f__,len__,NULL)
+  if (length(o__)) rows = o__[rows]
+  if (length(irows)) return(irows[rows])
+  rows
+}
+class(.group_rows) = "dt_query_helper"
+
+.gforce_assign_values = function(ans, ngrpcols, len__, jsub, lhs) {
+  vlen = length(ans[[1L]])
+  # replicate vals if GForce returns 1 value per group
+  jvals = if (vlen==length(len__)) lapply(tail(ans, -ngrpcols), rep, times=len__) else tail(ans, -ngrpcols)  # see comment in #4245 for why rep instead of rep.int
+  if (length(jvals)==1L) jvals = jvals[[1L]]  # unwrap single column jvals for assign
+  if (!.is_nrows(jsub)) return(jvals) # 5403 unwrap multicolumn jvals for gfunctions that can return lists
+  if (length(jvals) == length(lhs))
+    return(lapply(jvals, unlist))
+  split(unlist(jvals), rep(seq_along(jvals[[1L]]), length(jvals)))
+}
+class(.gforce_assign_values) = "dt_query_helper"
+
+# after := changed columns, drop the key and secondary indices that use them
+.drop_stale_key_index = function(x, cols_changed) {
+  if (any(cols_changed %chin% key(x))) setkey(x,NULL)
+  # fixes #1479. Take care of secondary indices, TODO: cleaner way of doing this
+  attrs = attr(x, 'index', exact=TRUE)
+  skeys = names(attributes(attrs))
+  if (!is.null(skeys)) {
+    hits  = unlist(lapply(paste0("__", cols_changed), grep, skeys, fixed=TRUE))
+    hits  = skeys[unique(hits)]
+    for (hit in hits) setattr(attrs, hit, NULL) # does by reference
+  }
+  invisible(x)
+}
+class(.drop_stale_key_index) = "dt_query_helper"
+
+.setkey_after_assign = function(x, bysubl, names_x, verbose) {
+  cnames = as.character(bysubl)[-1L]
+  cnames = gsub('^`|`$', '', cnames)  # the wrapping backticks that were added above can be removed now, #3378
+  if (!all(cnames %chin% names_x)) {
+    warningf("The setkey() normally performed by keyby= has been skipped (as if by= was used) because := is being used together with keyby= but the keyby= contains some expressions. To avoid this warning, use by= instead, or provide existing column names to keyby=.\n")
+    return(invisible(x))
+  }
+  if (verbose) {last.started.at=proc.time();catf("setkey() after the := with keyby= ... ");flush.console()}
+  setkeyv(x, cnames)  # TO DO: setkey before grouping to get memcpy benefit.
+  if (verbose) {cat(timetaken(last.started.at),"\n"); flush.console()}
+  invisible(x)
+}
+class(.setkey_after_assign) = "dt_query_helper"
+
+.grouped_make_names = function(ans, bynames, jvnames) {
+  if (is.null(names(ans))) {
+    # Efficiency gain of dropping names has been successful. Ordinarily this will run.
+    if (is.null(jvnames)) {
+      jvnames = sprintf("V%d", seq_len(length(ans) - length(bynames)))
+    } else if (length(bynames) + length(jvnames) != length(ans)) {
+      internal_error("jvnames is length %d but ans is %d and bynames is %d", length(jvnames), length(ans), length(bynames)) # nocov
+    } else if (any(empty_idx <- which(!nzchar(jvnames)))) {
+      jvnames[empty_idx] = paste0("V", empty_idx)
+    }
+    other_ans_names <- jvnames
+  } else {
+    nonbynames = names(ans)[-seq_along(bynames)] #related to 2311. make naming of empty columns names more consistent
+    ww = which(!nzchar(nonbynames))
+    if (length(ww)) nonbynames[ww] = paste0("V", ww)
+    other_ans_names <- nonbynames   # TO DO: reinvestigate bynames flowing from dogroups here and simplify
+  }
+  setattr(ans, "names", c(bynames, other_ans_names))
+  invisible(ans)
+}
+class(.grouped_make_names) = "dt_query_helper"
+
+"[.data.table" = function(x, i, j, by, keyby, with=TRUE, nomatch=NA, mult="all", roll=FALSE, rollends=if (roll=="nearest") c(TRUE,TRUE) else if (roll>=0.0) c(FALSE,TRUE) else c(TRUE,FALSE), which=FALSE, .SDcols, verbose=getOption("datatable.verbose"), allow.cartesian=getOption("datatable.allow.cartesian"), drop, on=NULL, env=NULL, showProgress=getOption("datatable.showProgress", interactive()))
+{
+  # ..selfcount <<- ..selfcount+1  # in dev, we check no self calls, each of which doubles overhead, or could
+  # test explicitly if the caller is [.data.table (even stronger test. TO DO.)
+  # the drop is to sink drop argument when dispatching to [.data.frame; using '...' stops test 147
+  ## 1. capture what only this frame has: missing(), parent.frame(), substitute() and the frame itself as q, #852
+  # missing() is only valid in this frame, so it is captured once here and code moved into helpers uses these flags, #852.
+  #   Keep them in sync when an argument is reassigned below: assigning a value clears missingness, `x = substitute()` restores it.
+  missing_i = missing(i)
+  missing_j = missing(j)
+  missing_by = missing(by)
+  missing_keyby = missing(keyby)
+  missing_on = missing(on)
+  missing_nomatch = missing(nomatch)
+  missing_SDcols = missing(.SDcols)
+  missing_drop = missing(drop)
+  missing_verbose = missing(verbose)
+  # capture parent.frame() changes once as calling scope
+  callenv = parent.frame()
+  on_sub = substitute(on)
+  SDcols_sub = if (!missing_SDcols) substitute(.SDcols)  # substitute() only works in this frame, like missing()
+  x_sub = substitute(x)  # for := to assign a re-allocated x back to the caller
+  # the state of the query is this frame: stage helpers read and write it through q, e.g. q$irows
+  q = environment()
+  ## 2. [.data.frame fallback, argument checks, by=/keyby=
+  # cedta() and nargs() depend on this frame so are evaluated here
+  if (!cedta()) return(.cedta_fallback(x, i, j, drop, substitute(j), nargs()))
+  if (!missing_verbose) {
+    if (!is.integer(verbose) && !is.logical(verbose)) stopf("verbose must be logical or integer")
+    if (length(verbose)!=1L || anyNA(verbose)) stopf("verbose must be length 1 non-NA")
+    # set the global verbose option because that is fetched from C code without having to pass it through
+    oldverbose = options(datatable.verbose=verbose)
+    on.exit(options(oldverbose))
+  }
+  .global$print=""
+  missingby = missing_by && missing_keyby  # for tests 359 & 590 where passing by=NULL results in data.table not vector
+  if (missingby || missing_j) {
+    if (!missingby) warningf("Ignoring by/keyby because 'j' is not supplied")
+    by = bysub = NULL
+    keyby = FALSE
+  } else {
+    if (missing_by) {
+      by = bysub = if (is.null(env)) substitute(keyby)
+                                else eval(substitute(substitute2(.keyby, env), list(.keyby = substitute(keyby))))
+      keyby = TRUE
+    } else {
+      by = bysub = if (is.null(env)) substitute(by)
+                               else  eval(substitute(substitute2(.by, env), list(.by = substitute(by))))
+      if (missing_keyby)
+        keyby = FALSE
+      else if (!isTRUEorFALSE(keyby))
+        stopf("When by and keyby are both provided, keyby must be TRUE or FALSE")
+    }
+    if (missing(bysub)) { missingby=TRUE; by=bysub=NULL }  # possible when env is used, PR#4304
+    else if (verbose && !is.null(env)) catf("Argument '%s' after substitute: %s\n", "by", deparse1(bysub, collapse="\n"))
+  }
+  bynull = !missingby && is.null(by) #3530
+  byjoin = !is.null(by) && is.symbol(bysub) && bysub==".EACHI"
+  naturaljoin = FALSE
+  names_x = names(x)
+  if (missing_i && !missing_on) {
+    on_tmp = eval(.massagei(on_sub), callenv)
+    if (!is.list(on_tmp) || !length(names(on_tmp))) {
+      warningf("When on= is provided but not i=, on= must be a named list or data.table|frame, and a natural join (i.e. join on common names) is invoked. Ignoring on= which is '%s'.", class1(on_tmp))
+      on = on_sub = NULL
+    } else {
+      i = on_tmp
+      missing_i = FALSE
+      naturaljoin = TRUE
+    }
+  }
+  if (missing_i && missing_j) {
+    tt_isub = substitute(i)
+    tt_jsub = substitute(j)
+    if (!is.null(names(sys.call())) &&  # not relying on nargs() as it considers DT[,] to have 3 arguments, #3163
+        tryCatch(!is.symbol(tt_isub), error=function(e)TRUE) &&   # a symbol that inherits missingness from caller isn't missing for our purpose; test 1974
+        tryCatch(!is.symbol(tt_jsub), error=function(e)TRUE)) {
+      warningf("i and j are both missing so ignoring the other arguments. This warning will be upgraded to error in future.")
+    }
+    return(x)
+  }
+  args_ok = .check_args(mult, roll, rollends, nomatch, which, with, showProgress, missing_j)
+  roll = args_ok$roll
+  rollends = args_ok$rollends
+  nomatch = args_ok$nomatch
+  nomatch0 = args_ok$nomatch0
+  ## 3. analyze j before i, #800
+  irows = NULL  # Meaning all rows. We avoid creating 1:nrow(x) for efficiency.
+  notjoin = FALSE
+  rightcols = leftcols = integer()
+  optimizedSubset = FALSE ## flag: tells whether a normal query was optimized into a join.
+  # further query state is set by the helpers through q (q$x of an unset x is NULL):
+  #   * joins and groups: xo, indices__, f__, len__, o__
+  #   * j and :=: root, lhs, cols, newnames, suppPrint
+  #   * columns j uses: ansvars, sdvars, use.I, jvnames
+  #   * by=: byval, bynames, allbyvars, bysubl, byindex, bysameorder
+  #   * by group: jisvars, xjisvars, groups, grpcols, g, GForce
+  # only what is read here is initialized, as that costs time
+  ansvars = NULL
+  ..syms = NULL
+  av = NULL
+  jsub = NULL
+  if (!missing_j) {
+    if (is.null(env)) jsub = substitute(j) else {
+      jsub = eval(substitute(
+        substitute2(.j, env),
+        list(.j = substitute(j))
+      ))
+      # !missing(j) && missing(jsub) can happen for DT[, j = expr, env = alist(j=)]
+      if (missing(jsub)) {j = substitute(); jsub=NULL; missing_j=TRUE} else if (verbose && !is.null(env)) catf("Argument '%s' after substitute: %s\n", "j", deparse1(jsub, collapse="\n"))
+    }
+  }
+  if (!missing_j) .analyze_jsub(q)
+
+  ## 4. the i stage
+  isub = NULL
+  if (!missing_i) {
+    if (is.null(env)) isub = substitute(i) else {
+      isub = eval(substitute(
+        substitute2(.i, env),
+        list(.i = substitute(i))
+      ))
+      if (missing(isub)) {i = substitute(); isub=NULL; missing_i=TRUE} else if (verbose && !is.null(env)) catf("Argument '%s' after substitute: %s\n", "i", deparse1(isub, collapse="\n"))
+    }
+  }
+  if (!missing_i) {
+    if (.is_done(r <- .resolve_i(q, isub, allow.cartesian))) return(.done_value(r))
+  } else {  # missing_i
+    i = NULL
+  }
+  ## 5. the j stage
+  names_i = names(i) # value is now stable
+  byval = NULL
+  xnrow = nrow(x)
+  xcols = xcolsAns = icols = icolsAns = integer()
+  xdotcols = FALSE
+  # track which columns appear in j through ansvars, and those
+  #   that belong in .SD through sdvars. Mostly these will be the same,
+  #   except in cases like DT[ , lapply(.SD, function(x) x/V1), .SDcols = !'V1'],
+  #   see e.g. #484, #495, #1744, #1965.
+  non_sdvars = character(0L)
+  if (missing_j) {
+    if (.is_done(r <- .select_all(q))) return(.done_value(r))
+  } else {
+    if (.is_done(r <- .analyze_j(q))) return(.done_value(r))
+  }
+
+  ## 6. evaluate j without grouping ...
+  SDenv = .new_SDenv(all.vars(jsub), names_x, callenv)
+  # hash=TRUE (the default) does seem better as expected using e.g. test 645.  TO DO experiment with 'size' argument
+  if (missingby || bynull || (!byjoin && !length(byval))) return(.eval_ungrouped(q, SDenv))
+
+  ## 7. ... or by group
+
+  o__ = integer()
+  if (".N" %chin% ansvars) stopf("The column '.%1$s' can't be grouped because it conflicts with the special .%1$s variable. Try setnames(DT,'.%1$s','%1$s') first.", "N")
+  if (".I" %chin% ansvars) stopf("The column '.%1$s' can't be grouped because it conflicts with the special .%1$s variable. Try setnames(DT,'.%1$s','%1$s') first.", "I")
+  .init_grouped_SDenv(SDenv, verbose)
+
+  if (byjoin) .plan_eachi(q, SDenv) else .plan_groups(q)
+  .fill_grouped_SDenv(q, SDenv)
+  ans = .eval_grouped(q, SDenv)
+  # TO DO: xrows would be a better name for irows: irows means the rows of x that i joins to
+  # Grouping by i: icols the joins columns (might not need), isdcols (the non join i and used by j), all __ are length x
+  # Grouping by by: i is by val, icols NULL, o__ may be subset of x, f__ points to o__ (or x if !length o__)
+  # TO DO: setkey could mark the key whether it is unique or not.
+  .finalize_grouped(q, ans)
+}
+
+# setdiff removes duplicate entries, which'll create issues with duplicated names. Use %chin% instead.
+.dupdiff = function(x, y) x[!x %chin% y]
+class(.dupdiff) = "dt_query_helper"
+
+# name the columns j creates, returns list(jsub=, jvnames=):
+#   * a symbol gives its name (.N gives N etc.)
+#   * list() gives the names of its items, also as the last item of {} or in both branches of if/else
+.j_names = function(jsub) {
+  if (is.name(jsub)) {
+    # j is a single unquoted column name
+    # jsub is list()ed after it's eval'd inside dogroups.
+    return(list(jsub=jsub, jvnames=if (jsub!=".SD") .drop_dot(jsub)))
+  }
+  .do_j_names(jsub, NULL) # else maybe a call to transform or something which returns a list.
+}
+class(.j_names) = "dt_query_helper"
+
+# auto-name a symbol in j: special symbols .N, .I, .GRP, .NGRP and .BY lose their leading dot
+.drop_dot = function(x) {
+  if (length(x)!=1L) internal_error("drop_dot passed %d items", length(x))  # nocov
+  if (startsWith(x<-as.character(x), ".") && x %chin% c(".N", ".I", ".GRP", ".NGRP", ".BY"))
+    substr(x, 2L, nchar(x))
+  else
+    x
+}
+class(.drop_dot) = "dt_query_helper"
+
+# handle auto-naming of last item of j (e.g. within {} or if/else, #2478)
+#   e.g. DT[, .(a=sum(v), v, .N), by=] should create columns named a, v, N
+# returns list(jsub=, jvnames=); jvnames is threaded through the recursion so that the names of different branches can be compared
+.do_j_names = function(q, jvnames) {
+  if (!is.call(q) || !is.name(q[[1L]])) return(list(jsub=q, jvnames=jvnames))
+  if (q[[1L]] %chin% c('list', '.')) {
+    q[[1L]] = quote(list)
+    qlen = length(q)
+    if (qlen>1L) {
+      nm = names(q[-1L])   # check list(a=sum(v),v)
+      if (is.null(nm)) nm = rep.int("", qlen-1L)
+      # attempt to auto-name unnamed columns
+      for (jj in which(!nzchar(nm))) {
+        thisq = q[[jj + 1L]]
+        if (missing(thisq)) stopf("Item %d of the .() or list() passed to j is missing", jj) #3507
+        if (is.name(thisq)) nm[jj] = .drop_dot(thisq)
+        # TO DO: if call to a[1] for example, then call it 'a' too
+      }
+      if (!is.null(jvnames)) {
+        if (length(nm) != length(jvnames))
+          warningf("j may not evaluate to the same number of columns for each group; if you're sure this warning is in error, please put the branching logic outside of [ for efficiency")
+        else if (any(idx <- nm != jvnames))
+          warningf('Different branches of j expression produced different auto-named columns: %s; using the most "last" names. If this was intentional (e.g., you know only one branch will ever be used in a given query because the branch is controlled by a function argument), please (1) pull this branch out of the call; (2) explicitly provide missing defaults for each branch in all cases; or (3) use the same name for each branch and re-name it in a follow-up call.',  brackify(sprintf('%s!=%s', nm[idx], jvnames[idx])))
+      }
+      jvnames = nm # TODO: handle if() list(a, b) else list(b, a) better
+      setattr(q, "names", NULL)  # drops the names from the list so it's faster to eval the j for each group; reinstated at the end on the result.
+    }
+    return(list(jsub=q, jvnames=jvnames)) # else empty list is needed for test 468: adding an empty list column
+  }
+  if (q[[1L]] == '{') {
+    if (!is.null(q[[qlen<-length(q)]])) {
+      ans = .do_j_names(q[[qlen]], jvnames)
+      q[[qlen]] = ans$jsub
+      jvnames = ans$jvnames
+    }
+    return(list(jsub=q, jvnames=jvnames))
+  }
+  if (q[[1L]] == 'if') {
+    #explicit NULL would return NULL, assigning NULL would delete that from the expression
+    if (!is.null(q[[3L]])) {
+      ans = .do_j_names(q[[3L]], jvnames)
+      q[[3L]] = ans$jsub
+      jvnames = ans$jvnames
+    }
+    if (length(q) == 4L && !is.null(q[[4L]])) {
+      ans = .do_j_names(q[[4L]], jvnames)
+      q[[4L]] = ans$jsub
+      jvnames = ans$jvnames
+    }
+    return(list(jsub=q, jvnames=jvnames))
+  }
+  list(jsub=q, jvnames=jvnames)
+}
+class(.do_j_names) = "dt_query_helper"
+
+.suppPrint = function(x) { .global$print=address(x); x }
+class(.suppPrint) = "dt_query_helper"
+
+# can jval be sorted by the same key as x? improved for #4498
+.get_shared_keys = function(jsub, jvnames, sdvars, key) {
+  if (is.null(key)) return(NULL)
+  if (!((SD_only <- jsub == quote(.SD)) || jsub %iscall% "list")) return(NULL)
+  if (SD_only)
+    jvnames = jnames = sdvars
+  else
+    jnames = vapply_1c(jsub, function(x) if (is.name(x)) as.character(x) else NA_character_)[-1L]
+  key_idx = chmatch(key, jnames)
+  missing_keys = which(is.na(key_idx))
+  if (length(missing_keys) && missing_keys[1L] == 1L) return(NULL)
+  if (!length(missing_keys)) return(jvnames[key_idx])
+  jvnames[head(key_idx, missing_keys[1L] - 1L)]
+}
+class(.get_shared_keys) = "dt_query_helper"
+
+# GForce functions that return all rows instead of one per group
+.is_nrows = function(q) {
+  nrow_funs = c("gshift")
+  if (!is.call(q)) return(FALSE)
+  if (q[[1L]] == "list") {
+    any(vapply(q, .is_nrows, FALSE))
+  } else {
+    q[[1L]] %chin% nrow_funs
+  }
+}
+class(.is_nrows) = "dt_query_helper"
+
+# n of ghead/gtail(x, n) when n > 1, otherwise 0, #5060 #523
+.headTail_arg = function(q) {
+  if (length(q)==3L && length(q3 <- q[[3L]])==1L && is.numeric(q3) &&
+   (q[[1L]]) %chin% c("ghead", "gtail") && q3!=1L) q3
+  else 0L
+}
+class(.headTail_arg) = "dt_query_helper"
+
+# unpack list of lists for nrows functions
+.zip_items = function(ll) do.call(mapply, c(list(FUN = c), ll, SIMPLIFY=FALSE, USE.NAMES=FALSE))
+class(.zip_items) = "dt_query_helper"
+
+# unlock any locked data.table components of the answer, #4159
+# max_depth prevents possible infinite recursion from truly recursive object, #4173
+#   TODO: is there an efficient way to get around this max_depth limit?
+.runlock = function(x, current_depth = 1L, max_depth = 5L) {
+  if (is.list(x) && current_depth <= max_depth) {  # is.list() used to be is.recursive(), #4814
+    if (inherits(x, 'data.table')) .Call(C_unlock, x)
+    else return(lapply(x, .runlock, current_depth = current_depth + 1L, max_depth = max_depth))
+  }
+  invisible()
+}
+class(.runlock) = "dt_query_helper"
 
 # can the specified merge of x and i be marked as sorted? return the columns for which this is true, otherwise NULL
 .join_result_key <- function(x, i, ans, on_lhs, ansvars, leftcols, rightcols, names_i, irows, roll) {
@@ -3675,10 +4342,11 @@ is_constantish = function(q, check_singleton=FALSE) {
   list(i=i, on=on, notjoin=notjoin)
 }
 
-.parse_on = function(onsub, isnull_inames) {
+.parse_on = function(onsub, isnull_inames, envir) {
   ## helper that takes the 'on' string(s) and extracts comparison operators and column names from it.
   #' @param onsub the substituted on
   #' @param isnull_inames bool; TRUE if i has no names.
+  #' @param envir the calling scope of [.data.table, where a symbol or eval() passed as on= is evaluated
   #' @return List with two entries:
   #'         'on' : character vector providing the column names for the join.
   #'                Names correspond to columns in x, entries correspond to columns in i
@@ -3686,14 +4354,14 @@ is_constantish = function(q, check_singleton=FALSE) {
   ops = c("==", "<=", "<", ">=", ">", "!=")
   pat = paste0("(", ops, ")", collapse="|")
   if (onsub %iscall% 'eval') {
-    onsub = eval(onsub[[2L]], parent.frame(2L), parent.frame(2L))
+    onsub = eval(onsub[[2L]], envir, envir)
   }
   if (onsub %iscall% c('list', '.')) {
     spat = paste0("[ ]+(", pat, ")[ ]+")
     onsub = lapply(as.list(onsub)[-1L], function(x) gsub(spat, "\\1", deparse(x, width.cutoff=500L)))
     onsub = as.call(c(quote(c), onsub))
   }
-  on = eval(onsub, parent.frame(2L), parent.frame(2L))
+  on = eval(onsub, envir, envir)
   if (length(on) == 0L || !is.character(on))
     stopf("'on' argument should be a named atomic vector of column names indicating which columns in 'i' should be joined with which columns in 'x'.")
   ## extract the operators and potential variable names from 'on'.
