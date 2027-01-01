@@ -117,6 +117,40 @@ SEXP chmatch_na(SEXP x, SEXP table)
   return ans;
 }
 
+static const char *invalid_vars(SEXP orig, SEXP int_or_list, int ncol, bool is_measure) {
+  bool is_list = isNewList(int_or_list);
+  int nlist = is_list ? length(orig) : 1, nbad = 0;
+  for (int k=0; k<nlist; ++k) {
+    SEXP ix = is_list ? VECTOR_ELT(int_or_list, k) : int_or_list;
+    const int *iix = INTEGER_RO(ix), nx = length(ix);
+    for (int i=0; i<nx; ++i) {
+      bool good = (0<iix[i] && iix[i]<=ncol) || (is_measure && iix[i]==NA_INTEGER);
+      if (!good) nbad++;
+    }
+  }
+  SEXP raw = PROTECT(allocVector(STRSXP, nbad));
+  for (int k=0, j=0; k<nlist; ++k) {
+    SEXP x = is_list ? VECTOR_ELT(orig, k) : orig;
+    SEXP ix = is_list ? VECTOR_ELT(int_or_list, k) : int_or_list;
+    SEXP sx = PROTECT(coerceVector(x, STRSXP));
+    const int *iix = INTEGER_RO(ix), nx = length(ix);
+    for (int i=0; i<nx; ++i) {
+      bool good = (0<iix[i] && iix[i]<=ncol) || (is_measure && iix[i]==NA_INTEGER);
+      if (!good) SET_STRING_ELT(raw, j++, STRING_ELT(sx, i));
+    }
+    UNPROTECT(1);
+  }
+  SEXP dup = PROTECT(duplicated(raw, FALSE));
+  int nuniq = 0;
+  for (int i=0; i<nbad; ++i) if (!LOGICAL_RO(dup)[i]) nuniq++;
+  SEXP uniq = PROTECT(allocVector(STRSXP, nuniq));
+  for (int i=0, j=0; i<nbad; ++i) if (!LOGICAL_RO(dup)[i]) SET_STRING_ELT(uniq, j++, STRING_ELT(raw, i));
+  SEXP idx = PROTECT(seq_int(nuniq, 1));
+  const char *ans = concat(uniq, idx);
+  UNPROTECT(4);
+  return ans;
+}
+
 // deal with measure.vars of type VECSXP
 SEXP measurelist(SEXP measure, SEXP dtnames) {
   const int n=length(measure);
@@ -177,7 +211,7 @@ bool is_default_measure(SEXP vec) {
 }
 
 // maybe unlist, then unique, then set_diff.
-SEXP uniq_diff(SEXP int_or_list, int ncol, bool is_measure) {
+SEXP uniq_diff(SEXP int_or_list, SEXP orig, int ncol, bool is_measure) {
   SEXP int_vec = PROTECT(isNewList(int_or_list) ? unlist_(int_or_list) : int_or_list);
   SEXP is_duplicated = PROTECT(duplicated(int_vec, FALSE)); 
   int n_unique_cols = 0;
@@ -187,9 +221,9 @@ SEXP uniq_diff(SEXP int_or_list, int ncol, bool is_measure) {
     if (is_measure) good_number |= (col_number==NA_INTEGER);
     if (!good_number) {
       if (is_measure) {
-        error(_("One or more values in 'measure.vars' is invalid."));
+        error(_("One or more values in 'measure.vars' is invalid: [%s]"), invalid_vars(orig, int_or_list, ncol, is_measure));
       } else {
-        error(_("One or more values in 'id.vars' is invalid."));
+        error(_("One or more values in 'id.vars' is invalid: [%s]"), invalid_vars(orig, int_or_list, ncol, is_measure));
       }
     } else if (!LOGICAL(is_duplicated)[i]) n_unique_cols++;
   }
@@ -244,7 +278,7 @@ SEXP checkVars(SEXP DT, SEXP id, SEXP measure, Rboolean verbose) {
   } else if (!isNull(id) && isNull(measure)) {
     idcols = PROTECT(cols_to_int_or_list(id, dtnames, false)); protecti++; 
     valuecols = PROTECT(allocVector(VECSXP, 1)); protecti++;
-    SET_VECTOR_ELT(valuecols, 0, uniq_diff(idcols, ncol, false));
+    SET_VECTOR_ELT(valuecols, 0, uniq_diff(idcols, id, ncol, false));
     if (verbose) {
       Rprintf(_("'measure.vars' is missing. Assigning all columns other than 'id.vars' columns as 'measure.vars'.\n"));
       SEXP value_col = VECTOR_ELT(valuecols, 0);
@@ -252,7 +286,7 @@ SEXP checkVars(SEXP DT, SEXP id, SEXP measure, Rboolean verbose) {
     }
   } else if (isNull(id) && !isNull(measure)) {
     SEXP measure_int_or_list = PROTECT(cols_to_int_or_list(measure, dtnames, true)); protecti++;
-    idcols = PROTECT(uniq_diff(measure_int_or_list, ncol, true)); protecti++;
+    idcols = PROTECT(uniq_diff(measure_int_or_list, measure, ncol, true)); protecti++;
     if (isNewList(measure)) valuecols = measure_int_or_list;
     else {
       valuecols = PROTECT(allocVector(VECSXP, 1)); protecti++;
@@ -264,10 +298,10 @@ SEXP checkVars(SEXP DT, SEXP id, SEXP measure, Rboolean verbose) {
     }
   } else if (!isNull(id) && !isNull(measure)) {
     idcols = PROTECT(cols_to_int_or_list(id, dtnames, false)); protecti++;
-    uniq_diff(idcols, ncol, false);//for error checking.
+    uniq_diff(idcols, id, ncol, false);//for error checking.
     SEXP measure_int_or_list = 
       PROTECT(cols_to_int_or_list(measure, dtnames, true)); protecti++;
-    uniq_diff(measure_int_or_list, ncol, true);//error checking.
+    uniq_diff(measure_int_or_list, measure, ncol, true);//error checking.
     if (isNewList(measure)) valuecols = measure_int_or_list;
     else {
       valuecols = PROTECT(allocVector(VECSXP, 1)); protecti++;
