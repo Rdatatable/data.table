@@ -446,6 +446,8 @@ replace_dot_alias = function(e) {
     for (ii in seq.int(from=2L, length.out=length(jsub)-1L)) {
       if (is.N(jsub[[ii]])) next; # For #334
       jsub[[ii]] = .gforce_jsub(jsub[[ii]], names_x, envir)
+      if (is.numeric(jsub[[ii]]))
+        jsub[[ii]] = substitute(grecycle(val), list(val = jsub[[ii]]))
     }
   } else {
     # adding argument to ghead/gtail if none is supplied to g-optimized head/tail
@@ -4043,6 +4045,7 @@ gshift = function(x, n=1L, fill=NA, type=c("lag", "lead", "shift", "cyclic")) {
   stopifnot(is.numeric(n))
   .Call(Cgshift, x, as.integer(n), fill, type)
 }
+grecycle = function(x) .Call(Cgrecycle, x)
 gforce = function(env, jsub, o, f, l, rows) .Call(Cgforce, env, jsub, o, f, l, rows)
 
 # GForce needs to evaluate all arguments not present in the data.table before calling C part #5547
@@ -4171,6 +4174,9 @@ is_constantish = function(q, check_singleton=FALSE) {
     for (i in 2:length(q)) {
       q[[i]] = .gforce_jsub(q[[i]], names_x, envir)
     }
+    # propagate constant expressions
+    if (all(vapply_1b(q[2:length(q)], is.numeric)))
+      q = eval(q, envir)
     return(q)
   }
   # should not reach here since .gforce_ok

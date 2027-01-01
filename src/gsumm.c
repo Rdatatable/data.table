@@ -1360,3 +1360,11 @@ SEXP gshift(SEXP x, SEXP nArg, SEXP fillArg, SEXP typeArg) {
   // consistency with plain shift(): "strip" the list in the 1-input case, for convenience
   return isVectorAtomic(x) && length(ans) == 1 ? VECTOR_ELT(ans, 0) : ans;
 }
+
+SEXP grecycle(SEXP x) {
+  SEXP ret = PROTECT(xlengthgets(x, ngrp));
+  const char *memrec_error = memrecycle(ret, R_NilValue, 0, ngrp, x, 0, -1, 0, "");
+  if (memrec_error) internal_error(__func__, "%s", memrec_error); // # notranslate # nocov
+  UNPROTECT(1);
+  return ret;
+}

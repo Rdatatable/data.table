@@ -164,6 +164,7 @@ static const R_CallMethodDef callMethods[] = {
     {"CresizeVector",                 (DL_FUNC)&resizeVector, -1},
     {"Cfrolladapt",                   (DL_FUNC)&frolladapt, -1},
     {"Cis_direct_child",              (DL_FUNC)&is_direct_child, -1},
+    {"Cgrecycle",                     (DL_FUNC)&grecycle, 1},
     {NULL,                            NULL, 0}};
 
 static const R_ExternalMethodDef externalMethods[] = {
