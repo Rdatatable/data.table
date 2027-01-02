@@ -128,7 +128,7 @@ SEXP measurelist(SEXP measure, SEXP dtnames) {
       SET_VECTOR_ELT(ans, i, chmatch_na(x, dtnames));
       break;
     case REALSXP :
-      SET_VECTOR_ELT(ans, i, coerceVector(x, INTSXP));
+      SET_VECTOR_ELT(ans, i, fitsInInt32(x) ? coerceVector(x, INTSXP) : ScalarInteger(-1));
       break;
     case INTSXP  :
       SET_VECTOR_ELT(ans, i, x);
@@ -208,7 +208,13 @@ SEXP uniq_diff(SEXP int_or_list, int ncol, bool is_measure) {
 SEXP cols_to_int_or_list(SEXP cols, SEXP dtnames, bool is_measure) {
   switch(TYPEOF(cols)) {
   case STRSXP  : return chmatch(cols, dtnames, 0); 
-  case REALSXP : return coerceVector(cols, INTSXP); 
+  case REALSXP : {
+    if (!fitsInInt32(cols)) return ScalarInteger(-1);
+    SEXP tmp = PROTECT(coerceVector(cols, INTSXP));
+    SEXP ans = na_to_negative(tmp);
+    UNPROTECT(1);
+    return ans;
+  }
   case INTSXP  : return na_to_negative(cols); 
   case VECSXP  : if(is_measure)return measurelist(cols, dtnames); 
   default : 
