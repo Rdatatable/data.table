@@ -117,21 +117,6 @@ SEXP chmatch_na(SEXP x, SEXP table)
   return ans;
 }
 
-static SEXP real_to_int(SEXP x) {
-  const int n=length(x);
-  SEXP ans = PROTECT(allocVector(INTSXP, n));
-  int *ians = INTEGER(ans);
-  const double *dx = REAL_RO(x);
-  for (int i=0; i<n; ++i) {
-    double v = dx[i];
-    if (ISNA(v)) ians[i] = NA_INTEGER;
-    else if (!R_FINITE(v) || v<1.0 || v>INT_MAX) ians[i] = -1;
-    else ians[i] = (int)v;
-  }
-  UNPROTECT(1);
-  return ans;
-}
-
 // deal with measure.vars of type VECSXP
 SEXP measurelist(SEXP measure, SEXP dtnames) {
   const int n=length(measure);
@@ -143,7 +128,7 @@ SEXP measurelist(SEXP measure, SEXP dtnames) {
       SET_VECTOR_ELT(ans, i, chmatch_na(x, dtnames));
       break;
     case REALSXP :
-      SET_VECTOR_ELT(ans, i, real_to_int(x));
+      SET_VECTOR_ELT(ans, i, fitsInInt32(x) ? coerceVector(x, INTSXP) : ScalarInteger(-1));
       break;
     case INTSXP  :
       SET_VECTOR_ELT(ans, i, x);
@@ -224,7 +209,8 @@ SEXP cols_to_int_or_list(SEXP cols, SEXP dtnames, bool is_measure) {
   switch(TYPEOF(cols)) {
   case STRSXP  : return chmatch(cols, dtnames, 0); 
   case REALSXP : {
-    SEXP tmp = PROTECT(real_to_int(cols));
+    if (!fitsInInt32(cols)) return ScalarInteger(-1);
+    SEXP tmp = PROTECT(coerceVector(cols, INTSXP));
     SEXP ans = na_to_negative(tmp);
     UNPROTECT(1);
     return ans;

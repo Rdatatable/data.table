@@ -110,7 +110,7 @@
 
 28. Following the example of `as.data.table()`, `setDT()` now also converts `POSIXlt` columns to the `POSIXct` type (with a warning). Previously such columns silently resulted in broken `data.table`s, [#8022](https://github.com/Rdatatable/data.table/issues/8022). Thanks to @aitap for the report and the fix.
 
-29. `melt()` with a double `measure.vars` containing `NA` (such as `c(1, NA)` or `NA_real_`) no longer fails with a `STRING_ELT` or internal `writeNA` error, [#8029](https://github.com/Rdatatable/data.table/issues/8029).
+29. `melt()` now rejects `NA` and non-finite values in double `measure.vars` instead of raising an internal error, [#8029](https://github.com/Rdatatable/data.table/issues/8029).
 
 ### Notes
 
