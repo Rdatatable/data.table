@@ -206,6 +206,7 @@ void attribute_visible R_init_data_table(DllInfo *info)
 
   R_registerRoutines(info, NULL, callMethods, NULL, externalMethods);
   R_useDynamicSymbols(info, FALSE);
+  R_forceSymbols(info, TRUE);
   setSizes();
   const char *msg = _("... failed. Please forward this message to maintainer('data.table').");
   if ((int)NA_INTEGER != (int)INT_MIN)
