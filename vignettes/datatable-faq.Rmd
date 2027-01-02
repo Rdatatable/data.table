@@ -84,9 +84,12 @@ To use `mycol` to select the column `x` from `DT`, there are a few options:
 DT[, ..mycol]            # .. prefix conveys to look for the mycol one level up in calling scope
 DT[, mycol, with=FALSE]  # revert to data.frame behavior
 DT[[mycol]]               # treat DT as a list and use [[ from base R
+DT[, col, env = list(col = mycol)] # use env to dynamically substitute a column name
 ```
 
 See `?data.table` for more details about the `..` prefix.
+
+See the `vignette("datatable-programming", package="data.table")` for more details about the use of `env`.
 
 The `with` argument takes its name from the `base` function `with()`. When `with=TRUE` (default), `data.table` operates similar to `with()`, i.e. `DT[, mycol]` behaves like `with(DT, mycol)`. When `with=FALSE`, the standard `data.frame` evaluation rules apply to all variables in `j` and you can no longer use column names directly.
 
